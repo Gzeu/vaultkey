@@ -101,7 +101,7 @@ jobs:
       # ── Windows: UPX ───────────────────────────────────────────────
       - name: Install UPX (Windows)
         if: runner.os == 'Windows'
-        uses: crazy-max/ghaction-upx@v3
+        uses: crazy-max/ghaction-upx@v4
         with:
           install-only: true
 
