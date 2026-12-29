@@ -107,6 +107,10 @@ def audit_log(
             log.error("audit_log write failed: %s", e)
 
 
+# Backwards-compatible alias used by wallet/core/rotate.py
+log_event = audit_log
+
+
 def read_audit_log(
     *,
     last_n: int | None = None,
