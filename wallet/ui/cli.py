@@ -90,7 +90,13 @@ class _LazyWalletStorage:
 
 
 cfg = _LazyWalletConfig()
-session = SessionManager()
+class _LazySession:
+    """Resolve SessionManager() singleton on access (respects runtime/fixture resets)."""
+    def __getattr__(self, name):
+        return getattr(SessionManager(), name)
+
+
+session = _LazySession()
 storage = _LazyWalletStorage()
 
 
