@@ -57,6 +57,7 @@ from textual.widgets import (
     TabbedContent,
     TabPane,
 )
+
 from wallet.core.crypto import decrypt_entry_value, encrypt_entry_value
 from wallet.core.health import analyze_entry, analyze_wallet
 from wallet.core.session import SessionManager, WalletLockedException

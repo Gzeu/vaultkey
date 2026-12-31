@@ -26,6 +26,7 @@ from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text  # noqa: F401 (kept for downstream importers)
+
 from wallet.core.crypto import decrypt_entry_value, encrypt_entry_value
 from wallet.core.kdf import (
     KDFParams,

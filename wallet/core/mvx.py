@@ -24,6 +24,7 @@ import uuid
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from wallet.core.crypto import (
     SecureMemory,
     decrypt_aes_gcm,

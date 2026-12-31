@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from wallet.core.kdf import KDFParams
 from wallet.models.config import WalletConfig
 

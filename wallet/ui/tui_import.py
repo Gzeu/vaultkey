@@ -26,6 +26,7 @@ from textual.binding import Binding
 from textual.containers import Container, Horizontal, ScrollableContainer, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Label, Static
+
 from wallet.core.crypto import encrypt_entry_value
 from wallet.core.storage import WalletStorage
 from wallet.models.wallet import APIKeyEntry, WalletPayload

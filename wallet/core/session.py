@@ -143,20 +143,6 @@ class SessionManager:
     _failed_attempts: int
     _last_failed_at: datetime | None
     _op_lock: threading.Lock
-    _derived_key: bytearray | None
-    _unlocked_at: datetime | None
-    _last_activity: datetime | None
-    _timeout_timer: threading.Timer | None
-    _failed_attempts: int
-    _last_failed_at: datetime | None
-    _op_lock: threading.Lock
-    _derived_key: bytearray | None
-    _unlocked_at: datetime | None
-    _last_activity: datetime | None
-    _timeout_timer: threading.Timer | None
-    _failed_attempts: int
-    _last_failed_at: datetime | None
-    _op_lock: threading.Lock
 
     def __new__(cls) -> "SessionManager":
         with cls._class_lock:

@@ -26,6 +26,7 @@ import uuid
 from datetime import UTC, datetime
 
 import customtkinter as ctk
+
 from wallet.core.crypto import decrypt_entry_value, encrypt_entry_value
 from wallet.core.health import analyze_wallet
 from wallet.core.kdf import KDFParams, derive_key, hash_master_password, verify_master_password

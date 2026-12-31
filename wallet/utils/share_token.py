@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from wallet.core.kdf import KDFParams, derive_key
 
 _TOKEN_VERSION = "vk-share-v1"  # noqa: S105 -- format identifier, not a credential  # noqa: S105 -- format identifier, not a credential

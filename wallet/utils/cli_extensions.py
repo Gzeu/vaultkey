@@ -571,6 +571,7 @@ def note_delete(title_or_id: str = typer.Argument(...)) -> None:
     payload = _load_payload(key)
     params = storage.read_kdf_params()
     from rich.prompt import Confirm
+
     from wallet.utils.notes import SecureNote
 
     notes_raw = getattr(payload, "notes", {})
@@ -785,6 +786,7 @@ def mvx_delete(label_or_id: str = typer.Argument(...)) -> None:
     params = storage.read_kdf_params()
 
     from rich.prompt import Confirm
+
     from wallet.core.mvx_wallet_payload import MvxPayloadMixin
 
     mvx = MvxPayloadMixin(payload)

@@ -44,7 +44,7 @@ _cfg = _LazyConfigProxy()
 class _AuditPathProxy:
     """Resolve audit_log_path dynamically while remaining monkeypatchable."""
 
-    def __getattr__(self, name: str) -> object:
+    def __getattr__(self, name: str) -> Any:
         return getattr(_cfg.audit_log_path, name)
 
     def __fspath__(self) -> str:
