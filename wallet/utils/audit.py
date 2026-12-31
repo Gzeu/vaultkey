@@ -30,8 +30,9 @@ from pathlib import Path
 
 from wallet.models.config import WalletConfig
 
-_cfg = WalletConfig()
-_AUDIT_PATH: Path = _cfg.audit_log_path
+def _audit_path() -> Path:
+    """Resolve the audit log path at call time (respects VAULTKEY_* / CWD .env)."""
+    return WalletConfig().audit_log_path
 MAX_LOG_SIZE_BYTES: int = 5 * 1024 * 1024   # 5 MB per file
 MAX_ROTATIONS: int = 2
 
@@ -40,24 +41,24 @@ log = logging.getLogger(__name__)
 
 
 def _ensure_log_dir() -> None:
-    _AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    _audit_path().parent.mkdir(parents=True, exist_ok=True)
 
 
 def _rotate_if_needed() -> None:
     """Rotate audit.log → audit.log.1 → audit.log.2 if over size limit."""
-    if not _AUDIT_PATH.exists():
+    if not _audit_path().exists():
         return
-    if _AUDIT_PATH.stat().st_size < MAX_LOG_SIZE_BYTES:
+    if _audit_path().stat().st_size < MAX_LOG_SIZE_BYTES:
         return
 
     # Rotate: .2 dropped, .1 → .2, current → .1
     for i in range(MAX_ROTATIONS, 0, -1):
-        old = _AUDIT_PATH.with_suffix(f".log.{i}")
-        new = _AUDIT_PATH.with_suffix(f".log.{i + 1}")
+        old = _audit_path().with_suffix(f".log.{i}")
+        new = _audit_path().with_suffix(f".log.{i + 1}")
         if old.exists():
             old.rename(new)
 
-    _AUDIT_PATH.rename(_AUDIT_PATH.with_suffix(".log.1"))
+    _audit_path().rename(_audit_path().with_suffix(".log.1"))
     log.info("audit.log rotated.")
 
 
@@ -99,10 +100,10 @@ def audit_log(
         try:
             _ensure_log_dir()
             _rotate_if_needed()
-            with open(_AUDIT_PATH, "a", encoding="utf-8") as f:
+            with open(_audit_path(), "a", encoding="utf-8") as f:
                 f.write(line)
             if os.name != "nt":
-                os.chmod(_AUDIT_PATH, 0o600)
+                os.chmod(_audit_path(), 0o600)
         except OSError as e:
             log.error("audit_log write failed: %s", e)
 
@@ -123,12 +124,12 @@ def read_audit_log(
 
     Returns a list of parsed event dicts, oldest first.
     """
-    if not _AUDIT_PATH.exists():
+    if not _audit_path().exists():
         return []
 
     events: list[dict] = []
     try:
-        with open(_AUDIT_PATH, encoding="utf-8") as f:
+        with open(_audit_path(), encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line:

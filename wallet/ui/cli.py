@@ -70,9 +70,28 @@ webhook_app = typer.Typer(help="Manage webhook notifications.")
 app.add_typer(webhook_app, name="webhook")
 
 console = Console()
-cfg = WalletConfig()
+class _LazyWalletConfig:
+    """Resolve WalletConfig on access instead of freezing it at import time.
+
+    This lets VAULTKEY_* overrides, CWD .env files and tmp_path fixtures take
+    effect for commands invoked in the same process (CLI + pytest).
+    """
+
+    def __getattr__(self, name: str):
+        return getattr(WalletConfig(), name)
+
+
+class _LazyWalletStorage:
+    """Bind storage paths when a command runs, not when the module is imported."""
+
+    def __getattr__(self, name: str):
+        cfg_now = WalletConfig()
+        return getattr(WalletStorage(cfg_now.wallet_path, cfg_now.backup_dir), name)
+
+
+cfg = _LazyWalletConfig()
 session = SessionManager()
-storage = WalletStorage(cfg.wallet_path, cfg.backup_dir)
+storage = _LazyWalletStorage()
 
 
 # ------------------------------------------------------------------ #
