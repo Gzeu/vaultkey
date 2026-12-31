@@ -30,7 +30,7 @@ from pathlib import Path
 
 from wallet.models.config import WalletConfig
 
-def _AUDIT_PATH -> Path:
+def _audit_path() -> Path:
     """Resolve the audit log path at call time (respects VAULTKEY_* / CWD .env)."""
     return WalletConfig().audit_log_path
 
