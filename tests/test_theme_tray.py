@@ -27,12 +27,12 @@ class TestThemeManager:
         assert mgr.palette()["bg"] == "#f7f6f2"
         assert mgr._theme_file.read_text() == "light"
 
-        restored = ThemeManager(tmp_path / "vaultkey")
+        restored = ThemeManager(mgr._config_dir)
         assert restored.mode == ThemeMode.LIGHT
         assert restored.palette() == theme_mod._PALETTE_LIGHT
         restored.set(ThemeMode.DARK, persist=False)
         assert restored.palette() == theme_mod._PALETTE_DARK
-        assert (tmp_path / "vaultkey" / "theme").read_text() == "light"
+        assert mgr._theme_file.read_text() == "light"
 
     def test_invalid_persisted_theme(self, tmp_path) -> None:
         (tmp_path / "theme").write_text("not-a-theme")
