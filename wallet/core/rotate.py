@@ -150,7 +150,7 @@ def rotate_all_filtered(
     """Re-encrypt matching entries with fresh nonces; optionally preview only."""
     wanted = {t.strip().lower() for t in (tag_filter or "").split(",") if t.strip()}
     result = RotateAllResult()
-    scratch: dict[str, tuple[bytes, bytes]] = {}
+    scratch: dict[str, tuple[str, str]] = {}
 
     for entry in payload.entries:
         if wanted and not (wanted & set(entry.tags)):

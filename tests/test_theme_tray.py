@@ -6,6 +6,7 @@ import importlib
 import os
 import sys
 import types
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -17,6 +18,8 @@ from wallet.ui.theme import ThemeManager, ThemeMode
 class TestThemeManager:
     def test_default_and_persistence(self, tmp_path, monkeypatch) -> None:
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+        monkeypatch.setenv("APPDATA", str(tmp_path))
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
         mgr = ThemeManager()
         assert mgr.mode == ThemeMode.AUTO
         assert mgr._config_dir == tmp_path / "vaultkey"
