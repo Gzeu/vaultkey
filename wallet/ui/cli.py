@@ -77,7 +77,7 @@ class _LazyWalletConfig:
     effect for commands invoked in the same process (CLI + pytest).
     """
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> object:
         return getattr(WalletConfig(), name)
 
 

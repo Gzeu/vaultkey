@@ -677,9 +677,9 @@ def mvx_get(
     lines = [
         f"[bold]{entry.label}[/bold]",
         f"  Network:     {entry.network}",
-        f"  Address:     {entry.address or '\u2014'}",
-        f"  Tags:        {', '.join(entry.tags) or '\u2014'}",
-        f"  Description: {entry.description or '\u2014'}",
+        f"  Address:     {entry.address or '—'}",
+        f"  Tags:        {', '.join(entry.tags) or '—'}",
+        f"  Description: {entry.description or '—'}",
         f"  Has seed:    {'yes' if entry.has_seed else 'no'}",
         f"  Has privkey: {'yes' if entry.has_privkey else 'no'}",
         f"  Created:     {entry.created_at.strftime('%Y-%m-%d %H:%M UTC')}",

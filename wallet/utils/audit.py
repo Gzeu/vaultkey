@@ -150,3 +150,6 @@ def read_audit_log(
         events = events[-last_n:]
 
     return events
+
+# Backwards-compatible alias used by wallet/core/rotate.py
+log_event = audit_log
