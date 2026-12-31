@@ -28,6 +28,7 @@ import hashlib
 import json
 import logging
 import os
+import secrets
 import stat
 import tempfile
 from datetime import UTC, datetime
@@ -85,8 +86,6 @@ class WalletStorage:
 
     def save(self, key: bytes, params: KDFParams, payload: dict[str, Any]) -> None:
         """Encrypt payload and atomically write to wallet.enc. Backs up previous."""
-        import secrets
-
         from wallet.core.integrity import compute_manifest
 
         payload = dict(payload)
@@ -167,10 +166,12 @@ class WalletStorage:
     def _backup(self) -> None:
         """Copy wallet.enc to timestamped backup."""
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
-        dest = self.backup_dir / f"wallet_{ts}.enc"
         import shutil
 
+        # Microsecond timestamps can collide on fast consecutive saves (notably
+        # on Windows); a short random suffix guarantees every backup is unique.
+        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
+        dest = self.backup_dir / f"wallet_{ts}_{secrets.token_hex(3)}.enc"
         shutil.copy2(self.wallet_path, dest)
         if os.name != "nt":
             os.chmod(dest, 0o600)
