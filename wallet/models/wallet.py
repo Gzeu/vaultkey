@@ -14,14 +14,13 @@ Design decisions:
 """
 
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class APIKeyEntry(BaseModel):
@@ -32,13 +31,13 @@ class APIKeyEntry(BaseModel):
     service: str
     nonce_hex: str
     cipher_hex: str
-    prefix: Optional[str] = None
-    description: Optional[str] = None
+    prefix: str | None = None
+    description: str | None = None
     tags: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=_now_utc)
     updated_at: datetime = Field(default_factory=_now_utc)
-    expires_at: Optional[datetime] = None
-    last_accessed_at: Optional[datetime] = None
+    expires_at: datetime | None = None
+    last_accessed_at: datetime | None = None
     access_count: int = 0
     is_active: bool = True
     rotation_reminder_days: int = 90
@@ -61,14 +60,14 @@ class APIKeyEntry(BaseModel):
     def is_expired(self) -> bool:
         if self.expires_at is None:
             return False
-        return datetime.now(timezone.utc) > self.expires_at
+        return datetime.now(UTC) > self.expires_at
 
     @property
     def expires_soon(self) -> bool:
         """Returns True if expiring within rotation_reminder_days days."""
         if self.expires_at is None:
             return False
-        delta = self.expires_at - datetime.now(timezone.utc)
+        delta = self.expires_at - datetime.now(UTC)
         return 0 < delta.days <= self.rotation_reminder_days
 
     @property
@@ -90,7 +89,13 @@ class WalletPayload(BaseModel):
     created_at: datetime = Field(default_factory=_now_utc)
     modified_at: datetime = Field(default_factory=_now_utc)
     keys: dict[str, APIKeyEntry] = Field(default_factory=dict)
-    integrity_hmac: Optional[str] = None   # HMAC-SHA256 manifest (Wave 2)
+
+    @property
+    def entries(self) -> list[APIKeyEntry]:
+        """Backward-compatible list view of keys (preserves insertion order)."""
+        return list(self.keys.values())
+
+    integrity_hmac: str | None = None  # HMAC-SHA256 manifest (Wave 2)
 
     def touch(self) -> None:
         self.modified_at = _now_utc()
@@ -99,7 +104,7 @@ class WalletPayload(BaseModel):
         self.keys[entry.id] = entry
         self.touch()
 
-    def get_entry(self, name_or_id: str) -> Optional[APIKeyEntry]:
+    def get_entry(self, name_or_id: str) -> APIKeyEntry | None:
         """Lookup by exact ID first, then case-insensitive name match."""
         if name_or_id in self.keys:
             return self.keys[name_or_id]
@@ -156,7 +161,8 @@ class WalletPayload(BaseModel):
         if query:
             q = query.lower()
             results = [
-                e for e in results
+                e
+                for e in results
                 if q in e.name.lower()
                 or q in e.service.lower()
                 or any(q in t for t in e.tags)

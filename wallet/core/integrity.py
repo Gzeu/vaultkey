@@ -41,7 +41,7 @@ class IntegrityReport:
     manifest_present: bool
     entries_checked: int
     structural_errors: list[str]
-    hmac_valid: bool | None   # None = manifest absent
+    hmac_valid: bool | None  # None = manifest absent
 
     def __str__(self) -> str:
         if self.ok:
@@ -104,9 +104,7 @@ def verify_integrity(
     for entry_id, entry in payload.keys.items():
         # ID consistency
         if entry.id != entry_id:
-            structural_errors.append(
-                f"ID mismatch: key='{entry_id}' entry.id='{entry.id}'"
-            )
+            structural_errors.append(f"ID mismatch: key='{entry_id}' entry.id='{entry.id}'")
         # Nonce
         if not entry.nonce_hex:
             structural_errors.append(f"Missing nonce_hex for entry '{entry_id}'")
@@ -118,9 +116,7 @@ def verify_integrity(
                         f"Invalid nonce length ({len(nonce_bytes)}B) for '{entry_id}'"
                     )
             except ValueError:
-                structural_errors.append(
-                    f"Non-hex nonce_hex for entry '{entry_id}'"
-                )
+                structural_errors.append(f"Non-hex nonce_hex for entry '{entry_id}'")
         # Cipher
         if not entry.cipher_hex:
             structural_errors.append(f"Missing cipher_hex for entry '{entry_id}'")
@@ -128,9 +124,7 @@ def verify_integrity(
             try:
                 bytes.fromhex(entry.cipher_hex)
             except ValueError:
-                structural_errors.append(
-                    f"Non-hex cipher_hex for entry '{entry_id}'"
-                )
+                structural_errors.append(f"Non-hex cipher_hex for entry '{entry_id}'")
 
     # HMAC check
     hmac_valid: bool | None = None
@@ -138,8 +132,8 @@ def verify_integrity(
 
     if manifest_present:
         expected = compute_manifest(master_key, payload)
-        stored = payload.integrity_hmac  # type: ignore[attr-defined]
-        hmac_valid = hmac.compare_digest(expected, stored)
+        stored = payload.integrity_hmac
+        hmac_valid = hmac.compare_digest(expected, stored or "")
         if not hmac_valid:
             structural_errors.append("HMAC manifest mismatch — payload may have been tampered")
 
@@ -159,8 +153,7 @@ def verify_integrity(
     else:
         if not manifest_present:
             log.warning(
-                "Wallet has no integrity manifest. "
-                "It will be added automatically on next save."
+                "Wallet has no integrity manifest. It will be added automatically on next save."
             )
 
     return report

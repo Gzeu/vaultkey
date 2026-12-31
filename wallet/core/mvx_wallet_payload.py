@@ -25,8 +25,6 @@ Design decisions:
 
 from __future__ import annotations
 
-from typing import Optional
-
 from wallet.core.mvx import MvxKeyEntry
 from wallet.models.wallet import WalletPayload
 
@@ -70,7 +68,7 @@ class MvxPayloadMixin:
         object.__setattr__(self._payload, "mvx_keys", keys)
         self._payload.touch()
 
-    def get_mvx_entry(self, label_or_id: str) -> Optional[MvxKeyEntry]:
+    def get_mvx_entry(self, label_or_id: str) -> MvxKeyEntry | None:
         """
         Look up an entry by exact ID or case-insensitive label.
 
@@ -122,7 +120,8 @@ class MvxPayloadMixin:
         if query:
             q = query.lower()
             results = [
-                e for e in results
+                e
+                for e in results
                 if q in e.label.lower()
                 or (e.address and q in e.address.lower())
                 or (e.description and q in e.description.lower())
@@ -144,8 +143,5 @@ class MvxPayloadMixin:
         Use this instead of payload.to_dict() when MVX entries are present.
         """
         base = self._payload.to_dict()
-        base["mvx_keys"] = {
-            k: v.model_dump(mode="json")
-            for k, v in self.mvx_keys.items()
-        }
+        base["mvx_keys"] = {k: v.model_dump(mode="json") for k, v in self.mvx_keys.items()}
         return base

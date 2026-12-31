@@ -16,18 +16,18 @@ Wave 11 addition — fully backward compatible (new field with default_factory).
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 class ScratchCodeEntry(BaseModel):
     """Serializable representation of a single scratch code (hashed)."""
+
     model_config = ConfigDict(strict=False)
 
     code_hash: str
@@ -79,11 +79,11 @@ class TOTPEntry(BaseModel):
     scratch_codes: list[ScratchCodeEntry] = Field(default_factory=list)
 
     tags: list[str] = Field(default_factory=list)
-    notes: Optional[str] = None
+    notes: str | None = None
 
     created_at: datetime = Field(default_factory=_now_utc)
     updated_at: datetime = Field(default_factory=_now_utc)
-    last_used_at: Optional[datetime] = None
+    last_used_at: datetime | None = None
 
     @field_validator("name", mode="before")
     @classmethod

@@ -15,10 +15,8 @@ Provides:
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from wallet.core.crypto import decrypt_entry_value, encrypt_entry_value
 from wallet.core.storage import WalletStorage
@@ -31,13 +29,13 @@ class RotateResult:
     entry_id: str
     name: str
     success: bool
-    error: Optional[str] = None
+    error: str | None = None
 
 
 @dataclass
 class RotateReport:
-    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    finished_at: Optional[datetime] = None
+    started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    finished_at: datetime | None = None
     results: list[RotateResult] = field(default_factory=list)
 
     @property
@@ -70,7 +68,7 @@ def rotate_single(
     nonce, cipher = encrypt_entry_value(master_key, entry_id, new_value)
     entry.nonce_hex = nonce.hex()
     entry.cipher_hex = cipher.hex()
-    entry.rotated_at = datetime.now(timezone.utc)  # type: ignore[attr-defined]
+    entry.rotated_at = datetime.now(UTC)  # type: ignore[attr-defined]
 
     log_event(
         event="KEY_ROTATED",
@@ -107,10 +105,8 @@ def rotate_all(
             nonce, cipher = encrypt_entry_value(master_key, entry.id, plain)
             scratch[entry.id] = (nonce, cipher)
             report.results.append(RotateResult(entry.id, entry.name, success=True))
-        except Exception as exc:  # noqa: BLE001
-            report.results.append(
-                RotateResult(entry.id, entry.name, success=False, error=str(exc))
-            )
+        except Exception as exc:
+            report.results.append(RotateResult(entry.id, entry.name, success=False, error=str(exc)))
 
     if report.failed == 0:
         # Apply all changes atomically in memory, then write once
@@ -118,7 +114,7 @@ def rotate_all(
             nonce, cipher = scratch[entry.id]
             entry.nonce_hex = nonce.hex()
             entry.cipher_hex = cipher.hex()
-        storage.save(payload.to_dict(), master_key)
+        storage.save(master_key, storage.read_kdf_params(), payload.to_dict())
         log_event(
             event="ROTATE_ALL",
             status="OK",
@@ -131,5 +127,5 @@ def rotate_all(
             extra=f"ok={report.succeeded} fail={report.failed}",
         )
 
-    report.finished_at = datetime.now(timezone.utc)
+    report.finished_at = datetime.now(UTC)
     return report

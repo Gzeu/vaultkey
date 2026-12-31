@@ -17,9 +17,10 @@ Design decisions:
 - This module NEVER imports from wallet.core.session to avoid circular imports.
 """
 
+import contextlib
+import logging
 import os
 import secrets
-import logging
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -49,10 +50,8 @@ def _overwrite_file(path: Path) -> None:
             else:
                 f.write(secrets.token_bytes(size))
             f.flush()
-            try:
+            with contextlib.suppress(OSError):  # fsync may fail on virtual FS
                 os.fsync(f.fileno())
-            except OSError:
-                pass   # fsync may fail on some virtual FS — best effort
 
 
 def secure_delete_file(path: Path, *, warn_ssd: bool = True) -> bool:
@@ -87,10 +86,8 @@ def wipe_session(session: object) -> None:
     Accepts any object with a .lock() method.
     """
     if hasattr(session, "lock"):
-        try:
+        with contextlib.suppress(Exception):
             session.lock(reason="panic_wipe")
-        except Exception:  # noqa: BLE001
-            pass
 
 
 def wipe_backups(backup_dir: Path) -> int:
@@ -129,8 +126,12 @@ def panic_wipe(
 
     Returns a summary dict with counts of deleted files.
     """
-    summary: dict = {"session_wiped": False, "wallet_deleted": False,
-                     "backups_deleted": 0, "audit_deleted": False}
+    summary: dict = {
+        "session_wiped": False,
+        "wallet_deleted": False,
+        "backups_deleted": 0,
+        "audit_deleted": False,
+    }
 
     # 1. Memory wipe
     if session is not None:
@@ -149,9 +150,7 @@ def panic_wipe(
     # 4. Audit log
     if delete_audit_log and audit_log_path:
         try:
-            summary["audit_deleted"] = secure_delete_file(
-                audit_log_path, warn_ssd=False
-            )
+            summary["audit_deleted"] = secure_delete_file(audit_log_path, warn_ssd=False)
         except OSError as e:
             log.error("panic_wipe: could not delete audit log: %s", e)
 

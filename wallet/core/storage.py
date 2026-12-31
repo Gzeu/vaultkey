@@ -29,13 +29,12 @@ import json
 import logging
 import os
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-from wallet.core.kdf import KDFParams, derive_key
+from wallet.core.kdf import KDFParams
 from wallet.models.config import WalletConfig
 
 log = logging.getLogger(__name__)
@@ -74,17 +73,18 @@ class WalletStorage:
     def load(self, key: bytes) -> dict[str, Any]:
         """Decrypt and return the wallet payload as a dict."""
         raw = self._read_raw()
-        _, params, nonce, ciphertext = self._parse(raw)
+        _, _params, nonce, ciphertext = self._parse(raw)
         aesgcm = AESGCM(key)
         try:
             plaintext = aesgcm.decrypt(nonce, ciphertext, self._aad)
         except Exception as exc:
             raise ValueError("Decryption failed — wrong key or corrupted file.") from exc
-        return json.loads(plaintext.decode())
+        return cast("dict[str, Any]", json.loads(plaintext.decode()))
 
     def save(self, key: bytes, params: KDFParams, payload: dict[str, Any]) -> None:
         """Encrypt payload and atomically write to wallet.enc. Backs up previous."""
         import secrets
+
         nonce = secrets.token_bytes(NONCE_SIZE)
         aesgcm = AESGCM(key)
         plaintext = json.dumps(payload, ensure_ascii=False).encode()
@@ -103,9 +103,7 @@ class WalletStorage:
             self._backup()
 
         # Atomic write
-        fd, tmp_path_str = tempfile.mkstemp(
-            dir=self.wallet_path.parent, prefix=".vkey_tmp_"
-        )
+        fd, tmp_path_str = tempfile.mkstemp(dir=self.wallet_path.parent, prefix=".vkey_tmp_")
         tmp_path = Path(tmp_path_str)
         try:
             with os.fdopen(fd, "wb") as f:
@@ -136,15 +134,15 @@ class WalletStorage:
         if len(raw) < 4 or raw[:4] != MAGIC:
             raise WalletCorruptError("Invalid magic bytes — not a VaultKey wallet.")
         offset = 4
-        version = int.from_bytes(raw[offset:offset + 2], "big")
+        version = int.from_bytes(raw[offset : offset + 2], "big")
         offset += 2
         if version != VERSION:
             raise WalletCorruptError(f"Unsupported wallet version: {version}")
-        params_len = int.from_bytes(raw[offset:offset + 4], "big")
+        params_len = int.from_bytes(raw[offset : offset + 4], "big")
         offset += 4
-        params_bytes = raw[offset:offset + params_len]
+        params_bytes = raw[offset : offset + params_len]
         offset += params_len
-        nonce = raw[offset:offset + NONCE_SIZE]
+        nonce = raw[offset : offset + NONCE_SIZE]
         offset += NONCE_SIZE
         ciphertext = raw[offset:]
         params = KDFParams.from_dict(json.loads(params_bytes.decode()))
@@ -153,9 +151,10 @@ class WalletStorage:
     def _backup(self) -> None:
         """Copy wallet.enc to timestamped backup."""
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
         dest = self.backup_dir / f"wallet_{ts}.enc"
         import shutil
+
         shutil.copy2(self.wallet_path, dest)
         if os.name != "nt":
             os.chmod(dest, 0o600)

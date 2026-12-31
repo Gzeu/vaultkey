@@ -20,13 +20,10 @@ and retrieves keys only; signing is out of scope for VaultKey.
 from __future__ import annotations
 
 import re
-import secrets
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
 from wallet.core.crypto import (
     SecureMemory,
     decrypt_aes_gcm,
@@ -38,19 +35,20 @@ from wallet.core.crypto import (
 VALID_WORD_COUNTS = {12, 15, 18, 21, 24}
 
 # MultiversX bech32 address pattern (erd1 + 58 alphanum chars)
-_ERD_RE = re.compile(r'^erd1[0-9a-z]{58}$')
+_ERD_RE = re.compile(r"^erd1[0-9a-z]{58}$")
 
 # Hex private key: 64 lowercase hex chars (32 bytes Ed25519)
-_PRIVKEY_RE = re.compile(r'^[0-9a-fA-F]{64}$')
+_PRIVKEY_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ------------------------------------------------------------------ #
 # Model
 # ------------------------------------------------------------------ #
+
 
 class MvxKeyEntry(BaseModel):
     """
@@ -59,29 +57,30 @@ class MvxKeyEntry(BaseModel):
     Fields prefixed `seed_` and `privkey_` hold AES-GCM ciphertext.
     The `address` field is plaintext (public key derived address).
     """
+
     model_config = ConfigDict(strict=False)
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    label: str                          # human-readable name
-    address: Optional[str] = None       # erd1... public address (plaintext)
-    network: str = "mainnet"            # mainnet | devnet | testnet
-    description: Optional[str] = None
+    label: str  # human-readable name
+    address: str | None = None  # erd1... public address (plaintext)
+    network: str = "mainnet"  # mainnet | devnet | testnet
+    description: str | None = None
     tags: list[str] = Field(default_factory=list)
 
     # Encrypted seed phrase (may be None if only privkey is stored)
-    seed_nonce_hex: Optional[str] = None
-    seed_cipher_hex: Optional[str] = None
+    seed_nonce_hex: str | None = None
+    seed_cipher_hex: str | None = None
 
     # Encrypted private key hex (may be None if only seed is stored)
-    privkey_nonce_hex: Optional[str] = None
-    privkey_cipher_hex: Optional[str] = None
+    privkey_nonce_hex: str | None = None
+    privkey_cipher_hex: str | None = None
 
     created_at: datetime = Field(default_factory=_now_utc)
     updated_at: datetime = Field(default_factory=_now_utc)
 
     @field_validator("address", mode="before")
     @classmethod
-    def validate_address(cls, v: object) -> Optional[str]:
+    def validate_address(cls, v: object) -> str | None:
         if v is None or v == "":
             return None
         s = str(v).strip()
@@ -122,6 +121,7 @@ class MvxKeyEntry(BaseModel):
 # Validation helpers
 # ------------------------------------------------------------------ #
 
+
 def validate_seed_phrase(phrase: str) -> str:
     """
     Validate a BIP-39 seed phrase.
@@ -139,8 +139,7 @@ def validate_seed_phrase(phrase: str) -> str:
     word_count = len(normalised.split())
     if word_count not in VALID_WORD_COUNTS:
         raise ValueError(
-            f"Seed phrase has {word_count} words; "
-            f"expected one of {sorted(VALID_WORD_COUNTS)}."
+            f"Seed phrase has {word_count} words; expected one of {sorted(VALID_WORD_COUNTS)}."
         )
     return normalised
 
@@ -157,15 +156,14 @@ def validate_private_key_hex(hex_key: str) -> str:
     """
     s = hex_key.strip()
     if not _PRIVKEY_RE.match(s):
-        raise ValueError(
-            f"Invalid private key. Expected 64 hex characters, got {len(s)} chars."
-        )
+        raise ValueError(f"Invalid private key. Expected 64 hex characters, got {len(s)} chars.")
     return s.lower()
 
 
 # ------------------------------------------------------------------ #
 # Encrypt / Decrypt
 # ------------------------------------------------------------------ #
+
 
 def encrypt_mvx_seed(
     master_key: bytes,
@@ -258,15 +256,16 @@ def decrypt_mvx_privkey(
 # High-level store / retrieve API
 # ------------------------------------------------------------------ #
 
+
 def store_mvx_entry(
     master_key: bytes,
     label: str,
     *,
-    seed_phrase: Optional[str] = None,
-    privkey_hex: Optional[str] = None,
-    address: Optional[str] = None,
+    seed_phrase: str | None = None,
+    privkey_hex: str | None = None,
+    address: str | None = None,
     network: str = "mainnet",
-    description: Optional[str] = None,
+    description: str | None = None,
     tags: list[str] | str = "",
 ) -> MvxKeyEntry:
     """
@@ -301,7 +300,9 @@ def store_mvx_entry(
         address=address,
         network=network,
         description=description,
-        tags=tags,
+        tags=[t.strip().lower() for t in tags.split(",") if t.strip()]
+        if isinstance(tags, str)
+        else tags,
     )
 
     if seed_phrase is not None:
@@ -335,7 +336,7 @@ def retrieve_mvx_seed(
     return decrypt_mvx_seed(
         master_key,
         entry.id,
-        entry.seed_nonce_hex,   # type: ignore[arg-type]
+        entry.seed_nonce_hex,  # type: ignore[arg-type]
         entry.seed_cipher_hex,  # type: ignore[arg-type]
     )
 
@@ -356,6 +357,6 @@ def retrieve_mvx_privkey(
     return decrypt_mvx_privkey(
         master_key,
         entry.id,
-        entry.privkey_nonce_hex,   # type: ignore[arg-type]
+        entry.privkey_nonce_hex,  # type: ignore[arg-type]
         entry.privkey_cipher_hex,  # type: ignore[arg-type]
     )

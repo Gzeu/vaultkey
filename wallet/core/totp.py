@@ -30,30 +30,27 @@ from __future__ import annotations
 import hashlib
 import hmac as _hmac
 import logging
-import os
 import re
 import secrets
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 try:
     import pyotp
 except ImportError as exc:  # pragma: no cover
     raise ImportError(
-        "pyotp is required for TOTP support. "
-        "Install with: pip install pyotp"
+        "pyotp is required for TOTP support. Install with: pip install pyotp"
     ) from exc
 
 log = logging.getLogger(__name__)
 
 # TOTP configuration constants
 _TOTP_DIGITS: int = 6
-_TOTP_INTERVAL: int = 30     # seconds per step
+_TOTP_INTERVAL: int = 30  # seconds per step
 _TOTP_ALGORITHM: str = "SHA1"  # RFC 6238 default; most authenticator apps require SHA1
-_TOTP_VALID_WINDOW: int = 1   # allow +/- 1 time step (30s tolerance)
+_TOTP_VALID_WINDOW: int = 1  # allow +/- 1 time step (30s tolerance)
 _SCRATCH_CODE_LENGTH: int = 8  # characters per scratch code
-_SCRATCH_CODE_COUNT: int = 8   # codes generated per set
+_SCRATCH_CODE_COUNT: int = 8  # codes generated per set
 _SCRATCH_CODE_CHARSET: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32
 
 
@@ -87,7 +84,7 @@ class TOTPEngine:
             self._secret,
             digits=digits,
             interval=interval,
-            digest=hashlib.sha1,  # noqa: S324 — required by RFC 6238 / authenticator apps
+            digest=hashlib.sha1,
         )
 
     # ────────────────────────────────────────────
@@ -96,16 +93,16 @@ class TOTPEngine:
 
     def now(self) -> str:
         """Return the current TOTP code as zero-padded string."""
-        return self._totp.now()
+        return str(self._totp.now())
 
     def at(self, timestamp: float) -> str:
         """Return the TOTP code for a specific Unix timestamp."""
-        return self._totp.at(int(timestamp))
+        return str(self._totp.at(int(timestamp)))
 
     def verify(
         self,
         code: str,
-        for_time: Optional[float] = None,
+        for_time: float | None = None,
         valid_window: int = _TOTP_VALID_WINDOW,
     ) -> bool:
         """
@@ -123,13 +120,13 @@ class TOTPEngine:
         if not code.isdigit() or len(code) != self._digits:
             return False
         t = for_time if for_time is not None else time.time()
-        return self._totp.verify(code, for_time=t, valid_window=valid_window)
+        return bool(self._totp.verify(code, for_time=t, valid_window=valid_window))
 
     def seconds_remaining(self) -> int:
         """Seconds until the current code expires."""
         return self._interval - (int(time.time()) % self._interval)
 
-    def provisioning_uri(self, account_name: str, issuer: Optional[str] = None) -> str:
+    def provisioning_uri(self, account_name: str, issuer: str | None = None) -> str:
         """
         Generate an otpauth:// URI for QR code scanning.
 
@@ -140,12 +137,14 @@ class TOTPEngine:
         Returns:
             Full otpauth URI compatible with all TOTP apps.
         """
-        return self._totp.provisioning_uri(
-            name=account_name,
-            issuer_name=issuer or self._issuer,
+        return str(
+            self._totp.provisioning_uri(
+                name=account_name,
+                issuer_name=issuer or self._issuer,
+            )
         )
 
-    def qr_uri(self, account_name: str, issuer: Optional[str] = None) -> str:
+    def qr_uri(self, account_name: str, issuer: str | None = None) -> str:
         """Alias for provisioning_uri (kept for backward compat)."""
         return self.provisioning_uri(account_name, issuer)
 
@@ -170,11 +169,12 @@ class TOTPEngine:
             Uppercase base32 string suitable for pyotp.
         """
         import base64
+
         raw = secrets.token_bytes((length * 5 + 7) // 8)
         return base64.b32encode(raw).decode().upper()[:length]
 
     @classmethod
-    def from_uri(cls, otpauth_uri: str, issuer: str = "VaultKey") -> "TOTPEngine":
+    def from_uri(cls, otpauth_uri: str, issuer: str = "VaultKey") -> TOTPEngine:
         """
         Construct a TOTPEngine from an otpauth:// URI.
 
@@ -219,6 +219,7 @@ class TOTPEngine:
             TOTPError: If the secret contains invalid base32 characters.
         """
         import base64
+
         normalized = re.sub(r"[\s-]", "", secret).upper()
         # Pad to multiple of 8
         padding = (8 - len(normalized) % 8) % 8
@@ -236,7 +237,8 @@ class TOTPEngine:
 @dataclass
 class ScratchCode:
     """A single one-time backup code (stored as SHA-256 hash)."""
-    code_hash: str   # SHA-256 hex digest of the plain code
+
+    code_hash: str  # SHA-256 hex digest of the plain code
     used: bool = False
 
 
@@ -260,7 +262,7 @@ class ScratchCodeManager:
     codes: list[ScratchCode] = field(default_factory=list)
 
     @classmethod
-    def generate(cls, count: int = _SCRATCH_CODE_COUNT) -> tuple["ScratchCodeManager", list[str]]:
+    def generate(cls, count: int = _SCRATCH_CODE_COUNT) -> tuple[ScratchCodeManager, list[str]]:
         """
         Generate a fresh set of scratch codes.
 
@@ -318,18 +320,14 @@ class ScratchCodeManager:
         return [{"code_hash": sc.code_hash, "used": sc.used} for sc in self.codes]
 
     @classmethod
-    def from_dict(cls, data: list[dict]) -> "ScratchCodeManager":
+    def from_dict(cls, data: list[dict]) -> ScratchCodeManager:
         """Deserialize from wallet payload."""
         manager = cls()
         manager.codes = [
-            ScratchCode(code_hash=d["code_hash"], used=d.get("used", False))
-            for d in data
+            ScratchCode(code_hash=d["code_hash"], used=d.get("used", False)) for d in data
         ]
         return manager
 
     @staticmethod
     def _generate_code() -> str:
-        return "".join(
-            secrets.choice(_SCRATCH_CODE_CHARSET)
-            for _ in range(_SCRATCH_CODE_LENGTH)
-        )
+        return "".join(secrets.choice(_SCRATCH_CODE_CHARSET) for _ in range(_SCRATCH_CODE_LENGTH))
