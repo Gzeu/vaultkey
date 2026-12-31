@@ -16,7 +16,7 @@ import secrets
 
 import pytest
 
-from tests.conftest import make_entry
+from tests.conftest import _make_entry as make_entry  # plain helper; pytest 9 forbids calling fixtures directly
 from wallet.core.integrity import verify_integrity
 from wallet.core.kdf import hash_master_password
 from wallet.models.wallet import APIKeyEntry, WalletPayload

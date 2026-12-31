@@ -538,9 +538,9 @@ def rotate_all(
     key = _require_unlocked()
     payload = _load_payload(key)
     params = storage.read_kdf_params()
-    from wallet.core.rotate import rotate_all as _rotate_all
+    from wallet.core.rotate import rotate_all_filtered
 
-    result = _rotate_all(payload, key, tag_filter=tag, dry_run=dry_run)
+    result = rotate_all_filtered(payload, key, tag_filter=tag, dry_run=dry_run)
     if dry_run:
         console.print(f"[yellow]Dry run: {result.would_rotate} key(s) would be rotated.[/yellow]")
         raise typer.Exit(0)

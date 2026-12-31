@@ -187,7 +187,7 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
         raise ValueError("1Password CSV is empty.")
 
     # Normalise column names to lowercase
-    norm_fields = {f.strip().lower() for f in reader.fieldnames}
+    norm_fields = {(f or "").strip().lower() for f in reader.fieldnames}
     required = {"title", "password"}
     if not required.issubset(norm_fields):
         raise ValueError(
@@ -198,7 +198,7 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
     result = ExternalImportResult()
 
     for row in reader:
-        norm_row = {k.strip().lower(): v for k, v in row.items()}
+        norm_row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
         title = norm_row.get("title", "").strip() or "Untitled"
         password = norm_row.get("password", "").strip()
         username = norm_row.get("username", "").strip()
@@ -256,14 +256,14 @@ def _parse_keepass_csv(text: str) -> ExternalImportResult:
     if not reader.fieldnames:
         raise ValueError("KeePass CSV is empty.")
 
-    norm_fields = {f.strip().lower() for f in reader.fieldnames}
+    norm_fields = {(f or "").strip().lower() for f in reader.fieldnames}
     if "title" not in norm_fields or "password" not in norm_fields:
         raise ValueError("KeePass CSV must have 'Title' and 'Password' columns.")
 
     result = ExternalImportResult()
 
     for row in reader:
-        norm_row = {k.strip().lower(): v for k, v in row.items()}
+        norm_row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
         title = norm_row.get("title", "").strip() or "Untitled"
         password = norm_row.get("password", "").strip()
         username = norm_row.get("username", "").strip()

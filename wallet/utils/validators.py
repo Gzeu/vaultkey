@@ -43,14 +43,14 @@ def validate_api_key_value(value: str) -> str:
         raise typer.BadParameter(
             "API key value too long (max 512 characters). Are you storing the right thing?"
         )
+    if " " in value or "\t" in value or "\n" in value or "\r" in value:
+        raise typer.BadParameter(
+            "API key value contains whitespace. Keys should not contain spaces or tabs."
+        )
     if not value.isprintable():
         raise typer.BadParameter(
             "API key value contains non-printable characters. "
             "Ensure you copied the raw key, not a formatted version."
-        )
-    if " " in value or "\t" in value:
-        raise typer.BadParameter(
-            "API key value contains whitespace. Keys should not contain spaces or tabs."
         )
     return value
 

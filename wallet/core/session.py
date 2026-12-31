@@ -241,7 +241,9 @@ class SessionManager:
         """Session metadata. seconds_until_lock is useful for TUI/GUI countdowns."""
         seconds_until_lock: int | None = None
         if self._last_activity is not None and not self._is_timed_out():
-            elapsed = (datetime.now(UTC) - self._last_activity).total_seconds()
+            last = self._as_utc(self._last_activity)
+            assert last is not None
+            elapsed = (datetime.now(UTC) - last).total_seconds()
             seconds_until_lock = max(0, int(SESSION_TIMEOUT_MINUTES * 60 - elapsed))
         return {
             "unlocked": self.is_unlocked,
@@ -288,10 +290,19 @@ class SessionManager:
         self._last_activity = datetime.now(UTC)
         self._reset_timer()
 
+    @staticmethod
+    def _as_utc(value: datetime | None) -> datetime | None:
+        """Normalise legacy naive timestamps to UTC-aware datetimes."""
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
     def _is_timed_out(self) -> bool:
         if self._last_activity is None:
             return True
-        return datetime.now(UTC) - self._last_activity > timedelta(minutes=SESSION_TIMEOUT_MINUTES)
+        last = self._as_utc(self._last_activity)
+        assert last is not None
+        return datetime.now(UTC) - last > timedelta(minutes=SESSION_TIMEOUT_MINUTES)
 
     def _check_lockout(self) -> None:
         """
@@ -300,7 +311,9 @@ class SessionManager:
         Resets counter and emits audit event when window expires.
         """
         if self._failed_attempts >= MAX_FAILED_ATTEMPTS and self._last_failed_at is not None:
-            elapsed = (datetime.now(UTC) - self._last_failed_at).total_seconds()
+            last_failed = self._as_utc(self._last_failed_at)
+            assert last_failed is not None
+            elapsed = (datetime.now(UTC) - last_failed).total_seconds()
             remaining = int(max(0.0, HARD_LOCKOUT_SECONDS - elapsed))
             if remaining > 0:
                 raise TooManyAttemptsException(wait_seconds=remaining)

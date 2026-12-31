@@ -42,6 +42,23 @@ STALE_THRESHOLD_DAYS = 90  # key not updated in this many days is "stale"
 TOP_ACCESSED_N = 10  # top N most-accessed keys to report
 
 
+def _days_since(now: datetime, timestamp: object) -> int:
+    """Safely compute non-negative day age; unknown/non-datetime timestamps count as 0."""
+    if not isinstance(timestamp, datetime):
+        return 0
+    ts = timestamp.replace(tzinfo=UTC) if timestamp.tzinfo is None else timestamp
+    return max(0, (now - ts).days)
+
+
+def _never_rotated(entry: object, now: datetime, days_created: int) -> bool:
+    created = getattr(entry, "created_at", None)
+    updated = getattr(entry, "updated_at", None)
+    if not isinstance(created, datetime) or not isinstance(updated, datetime):
+        return False
+    delta_seconds = abs((updated - created).total_seconds())
+    return delta_seconds < 60 and days_created >= STALE_THRESHOLD_DAYS
+
+
 @dataclass
 class KeyAgeStat:
     """Age/rotation data for a single key."""
@@ -73,7 +90,7 @@ class VaultStats:
 
     # Distributions
     tag_distribution: dict[str, int] = field(default_factory=dict)
-    service_distribution: dict[str, int] = field(default_factory=dict)
+    service_distribution: list[tuple[str, int]] = field(default_factory=list)
 
     # Lists
     most_accessed: list[KeyAgeStat] = field(default_factory=list)
@@ -112,6 +129,7 @@ def compute_stats(payload: WalletPayload) -> VaultStats:
     age_data: list[KeyAgeStat] = []
     total_age = 0.0
     total_lag = 0.0
+    service_counts: dict[str, int] = {}
 
     for entry in entries:
         # Status counts
@@ -125,27 +143,27 @@ def compute_stats(payload: WalletPayload) -> VaultStats:
             stats.active += 1
 
         # Age
-        days_created = max(0, (now - entry.created_at).days)
-        days_updated = max(0, (now - entry.updated_at).days)
+        days_created = _days_since(now, getattr(entry, "created_at", None))
+        days_updated = _days_since(now, getattr(entry, "updated_at", None))
         total_age += days_created
         total_lag += days_updated
 
-        # Unused (zero accesses AND old enough)
-        if entry.access_count == 0 and days_created >= UNUSED_THRESHOLD_DAYS:
+        # Unused (zero accesses AND never used or old enough)
+        never_accessed = getattr(entry, "last_accessed_at", None) is None
+        if entry.access_count == 0 and (never_accessed or days_created >= UNUSED_THRESHOLD_DAYS):
             stats.unused += 1
 
         # Never rotated (updated_at == created_at within 60 seconds AND old)
-        delta_seconds = abs((entry.updated_at - entry.created_at).total_seconds())
-        if delta_seconds < 60 and days_created >= STALE_THRESHOLD_DAYS:
+        if _never_rotated(entry, now, days_created):
             stats.never_rotated += 1
 
         # Tag distribution
         for tag in entry.tags:
             stats.tag_distribution[tag] = stats.tag_distribution.get(tag, 0) + 1
 
-        # Service distribution
+        # Service distribution (accumulated into a dict, sorted at the end)
         svc = entry.service.lower()
-        stats.service_distribution[svc] = stats.service_distribution.get(svc, 0) + 1
+        service_counts[svc] = service_counts.get(svc, 0) + 1
 
         age_data.append(
             KeyAgeStat(
@@ -168,9 +186,15 @@ def compute_stats(payload: WalletPayload) -> VaultStats:
         :TOP_ACCESSED_N
     ]
 
-    # Unused keys
+    # Unused keys (same criterion as the counter above)
     stats.unused_keys = [
-        a for a in age_data if a.access_count == 0 and a.days_since_created >= UNUSED_THRESHOLD_DAYS
+        a
+        for a, entry in zip(age_data, entries, strict=False)
+        if a.access_count == 0
+        and (
+            getattr(entry, "last_accessed_at", None) is None
+            or a.days_since_created >= UNUSED_THRESHOLD_DAYS
+        )
     ]
 
     # Stale (never rotated and old)
@@ -180,13 +204,13 @@ def compute_stats(payload: WalletPayload) -> VaultStats:
     stats.tag_distribution = dict(
         sorted(stats.tag_distribution.items(), key=lambda x: x[1], reverse=True)
     )
-    stats.service_distribution = dict(
-        sorted(stats.service_distribution.items(), key=lambda x: x[1], reverse=True)
-    )
+    stats.service_distribution = sorted(service_counts.items(), key=lambda x: (-x[1], x[0]))
 
     # Vault score
     score = 100
-    score -= min(30, stats.expired * 5)
+    expired_count = sum(1 for e in entries if e.is_expired)
+    score -= min(30, expired_count * 5)
+    score -= min(30, stats.revoked * 6)
     score -= min(15, stats.expiring_soon * 3)
     score -= min(20, stats.unused * 2)
     score -= min(20, stats.never_rotated * 2)
@@ -222,7 +246,7 @@ def format_stats_report(stats: VaultStats) -> str:
         lines.append(f"  {tag:30s} {count}")
     lines.append("")
     lines.append("Top services:")
-    for svc, count in list(stats.service_distribution.items())[:10]:
+    for svc, count in stats.service_distribution[:10]:
         lines.append(f"  {svc:30s} {count}")
     if stats.most_accessed:
         lines.append("")

@@ -68,7 +68,7 @@ def rotate_single(
     nonce, cipher = encrypt_entry_value(master_key, entry_id, new_value)
     entry.nonce_hex = nonce.hex()
     entry.cipher_hex = cipher.hex()
-    entry.rotated_at = datetime.now(UTC)  # type: ignore[attr-defined]
+    entry.rotated_at = datetime.now(UTC)
 
     log_event(
         event="KEY_ROTATED",
@@ -129,3 +129,54 @@ def rotate_all(
 
     report.finished_at = datetime.now(UTC)
     return report
+
+
+@dataclass
+class RotateAllResult:
+    """Result for the filtered/dry-run CLI rotation flow."""
+
+    would_rotate: int = 0
+    rotated: int = 0
+    skipped: int = 0
+
+
+def rotate_all_filtered(
+    payload: WalletPayload,
+    master_key: bytes,
+    *,
+    tag_filter: str | None = None,
+    dry_run: bool = False,
+) -> RotateAllResult:
+    """Re-encrypt matching entries with fresh nonces; optionally preview only."""
+    wanted = {t.strip().lower() for t in (tag_filter or "").split(",") if t.strip()}
+    result = RotateAllResult()
+    scratch: dict[str, tuple[bytes, bytes]] = {}
+
+    for entry in payload.entries:
+        if wanted and not (wanted & set(entry.tags)):
+            result.skipped += 1
+            continue
+        result.would_rotate += 1
+        if dry_run:
+            continue
+        try:
+            plain = decrypt_entry_value(
+                master_key,
+                entry.id,
+                bytes.fromhex(entry.nonce_hex),
+                bytes.fromhex(entry.cipher_hex),
+            )
+            nonce, cipher = encrypt_entry_value(master_key, entry.id, plain)
+            scratch[entry.id] = (nonce.hex(), cipher.hex())
+            entry.rotated_at = datetime.now(UTC)
+            result.rotated += 1
+        except Exception:
+            result.skipped += 1
+
+    if not dry_run and scratch:
+        for entry in payload.entries:
+            if entry.id in scratch:
+                entry.nonce_hex, entry.cipher_hex = scratch[entry.id]
+        payload.touch()
+        log_event(event="ROTATE_ALL", status="OK", extra=f"rotated={result.rotated}")
+    return result

@@ -464,8 +464,8 @@ def note_add(
         raise typer.Exit(1) from e
 
     # Store in payload extra field
-    if not hasattr(payload, "notes") or not isinstance(getattr(payload, "notes", None), dict):
-        object.__setattr__(payload, "notes", {})
+    if not isinstance(getattr(payload, "notes", None), dict):
+        payload.notes = {}
     notes_dict = payload.notes
     notes_dict[note.id] = note.model_dump(mode="json")
     payload.touch()
@@ -596,6 +596,7 @@ def note_delete(title_or_id: str = typer.Argument(...)) -> None:
         raise typer.Exit(1)
 
     if not Confirm.ask(f"Delete note '[bold]{target_title}[/bold]'?"):
+        console.print("[dim]Cancelled.[/dim]")
         raise typer.Exit(0)
 
     del notes_raw[target_id]
@@ -798,6 +799,7 @@ def mvx_delete(label_or_id: str = typer.Argument(...)) -> None:
 
     console.print(f"[yellow]About to delete MultiversX entry: [bold]{entry.label}[/bold][/yellow]")
     if not Confirm.ask("Are you sure?"):
+        console.print("[dim]Cancelled.[/dim]")
         raise typer.Exit(0)
 
     mvx.delete_mvx_entry(label_or_id)

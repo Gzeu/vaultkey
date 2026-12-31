@@ -197,7 +197,7 @@ def apply_bulk_import(
     for raw in raw_entries:
         try:
             name = validate_key_name(raw.name)
-        except ValueError as e:
+        except Exception as e:  # validation errors (ValueError / click.BadParameter)
             result.errors.append(f"{raw.name!r}: invalid name — {e}")
             continue
 

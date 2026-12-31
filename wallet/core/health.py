@@ -5,7 +5,7 @@ Provides per-entry health scoring and wallet-wide health summary.
 
 Health score (0-100):
   - Starts at 100
-  - -30 if expired
+  - -60 if expired (an expired key must be critical, never merely 'warning')
   - -20 if expiring within 30 days
   - -20 if not accessed in >90 days (stale)
   - -10 if never accessed
@@ -89,7 +89,7 @@ def analyze_entry(entry: APIKeyEntry) -> EntryHealth:
 
     # --- Expiry checks ---
     if entry.is_expired:
-        score -= 30
+        score -= 60
         issues.append("Key is expired")
         recs.append("Revoke and replace with a new key immediately")
     elif entry.expires_soon:

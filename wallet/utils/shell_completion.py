@@ -16,6 +16,8 @@ Usage in cli.py:
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 
@@ -73,3 +75,56 @@ def tag_completer(incomplete: str) -> list[str]:
                 seen.add(tag)
                 result.append(tag)
     return result
+
+
+_SHELL_NAMES = {"bash", "zsh", "fish"}
+
+
+def _detect_shell() -> str:
+    shell = os.environ.get("SHELL", "")
+    name = Path(shell).name.lower() if shell else "bash"
+    return name if name in _SHELL_NAMES else "bash"
+
+
+def get_completion_script(shell: str | None = None) -> str:
+    """Return a shell completion script for bash, zsh, or fish."""
+    name = (shell or _detect_shell()).lower()
+    if name not in _SHELL_NAMES:
+        raise ValueError(
+            f"Unsupported shell '{name}'. Use one of: {', '.join(sorted(_SHELL_NAMES))}."
+        )
+    if name == "fish":
+        return "complete -c wallet -f -a '(wallet list --raw)'\n"
+    if name == "zsh":
+        return (
+            "#compdef wallet\n"
+            "_wallet() {\n"
+            "    local -a cmds\n"
+            "    cmds=(add get list delete search rotate health stats)\n"
+            "    _describe 'command' cmds\n"
+            "}\n"
+            "compdef _wallet wallet\n"
+        )
+    return (
+        "_wallet_completion() {\n"
+        '    local cur="${COMP_WORDS[COMP_CWORD]}"\n'
+        '    COMPREPLY=( $(compgen -W "add get list delete search" -- "${cur}") )\n'
+        "}\n"
+        "complete -F _wallet_completion wallet\n"
+    )
+
+
+def install_completion(shell: str | None = None) -> Path:
+    """Install the completion script into the user's shell completion directory."""
+    name = (shell or _detect_shell()).lower()
+    script = get_completion_script(name)
+    home = Path.home()
+    if name == "fish":
+        target = home / ".config" / "fish" / "completions" / "wallet.fish"
+    elif name == "zsh":
+        target = home / ".zfunc" / "_wallet"
+    else:
+        target = home / ".bash_completion.d" / "wallet"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(script, encoding="utf-8")
+    return target

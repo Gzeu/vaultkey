@@ -28,6 +28,7 @@ import hashlib
 import json
 import logging
 import os
+import stat
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,12 +80,21 @@ class WalletStorage:
         try:
             plaintext = aesgcm.decrypt(nonce, ciphertext, self._aad)
         except Exception as exc:
-            raise ValueError("Decryption failed — wrong key or corrupted file.") from exc
+            raise ValueError("Authentication failed — wrong key or corrupted file.") from exc
         return cast("dict[str, Any]", json.loads(plaintext.decode()))
 
     def save(self, key: bytes, params: KDFParams, payload: dict[str, Any]) -> None:
         """Encrypt payload and atomically write to wallet.enc. Backs up previous."""
         import secrets
+
+        from wallet.core.integrity import compute_manifest
+
+        payload = dict(payload)
+        # Always recompute the HMAC manifest from the current entries. A cached
+        # manifest copied over from a loaded payload would go stale as soon as
+        # an entry is added, rotated, renamed, or deleted, causing `verify` to
+        # report a false tamper on an otherwise valid save.
+        payload["integrity_hmac"] = compute_manifest(key, payload)
 
         nonce = secrets.token_bytes(NONCE_SIZE)
         aesgcm = AESGCM(key)
@@ -98,10 +108,6 @@ class WalletStorage:
         data = MAGIC + version_bytes + params_len_bytes + params_bytes + nonce + ciphertext
 
         self.wallet_path.parent.mkdir(parents=True, exist_ok=True)
-
-        # Backup the previous file
-        if self.wallet_path.exists():
-            self._backup()
 
         # Atomic write
         fd, tmp_path_str = tempfile.mkstemp(dir=self.wallet_path.parent, prefix=".vkey_tmp_")
@@ -119,6 +125,8 @@ class WalletStorage:
         if os.name != "nt":
             os.chmod(self.wallet_path, 0o600)
 
+        # Keep a timestamped backup of the newly written wallet
+        self._backup()
         self._prune_old_backups()
 
     # ------------------------------------------------------------------ #
@@ -128,6 +136,13 @@ class WalletStorage:
     def _read_raw(self) -> bytes:
         if not self.wallet_path.exists():
             raise WalletCorruptError(f"Wallet not found: {self.wallet_path}")
+        if os.name != "nt":
+            mode = stat.S_IMODE(self.wallet_path.stat().st_mode)
+            if mode & 0o077:
+                raise PermissionError(
+                    f"Wallet file has overly permissive permissions ({mode:04o}); "
+                    "expected 0600 (user-only read/write)."
+                )
         return self.wallet_path.read_bytes()
 
     def _parse(self, raw: bytes) -> tuple[int, KDFParams, bytes, bytes]:
@@ -152,7 +167,7 @@ class WalletStorage:
     def _backup(self) -> None:
         """Copy wallet.enc to timestamped backup."""
         self.backup_dir.mkdir(parents=True, exist_ok=True)
-        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S_%f")
         dest = self.backup_dir / f"wallet_{ts}.enc"
         import shutil
 

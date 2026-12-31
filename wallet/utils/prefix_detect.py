@@ -58,6 +58,14 @@ _REGISTRY: list[tuple[str, ServiceInfo]] = [
     ("sk-", ServiceInfo("openai", "OpenAI", "sk-", "https://platform.openai.com/api-keys")),
     # Google
     ("AIza", ServiceInfo("google", "Google AI", "AIza", "https://aistudio.google.com/app/apikey")),
+    # Slack
+    (
+        "xoxb-",
+        ServiceInfo("slack", "Slack", "xoxb-", "https://api.slack.com/authentication/token-types"),
+    ),
+    ("xoxp-", ServiceInfo("slack", "Slack", "xoxp-")),
+    ("xoxa-", ServiceInfo("slack", "Slack", "xoxa-")),
+    ("xoxr-", ServiceInfo("slack", "Slack", "xoxr-")),
     # GitHub
     (
         "github_pat_",
@@ -142,7 +150,7 @@ def mask_key(api_key: str, *, visible_chars: int = 8) -> str:
     hidden = len(api_key) - visible_chars
     if hidden <= 0:
         return "*" * len(api_key)
-    return shown + "*" * min(hidden, 24)
+    return shown + "*" * min(hidden, 24) + ("..." if hidden > 24 else "")
 
 
 def list_known_services() -> list[ServiceInfo]:

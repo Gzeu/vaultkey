@@ -15,6 +15,7 @@ Design decisions:
 
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -36,6 +37,7 @@ class APIKeyEntry(BaseModel):
     tags: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=_now_utc)
     updated_at: datetime = Field(default_factory=_now_utc)
+    rotated_at: datetime | None = None
     expires_at: datetime | None = None
     last_accessed_at: datetime | None = None
     access_count: int = 0
@@ -82,13 +84,15 @@ class APIKeyEntry(BaseModel):
 
 
 class WalletPayload(BaseModel):
-    model_config = ConfigDict(strict=False)
+    model_config = ConfigDict(strict=False, extra="allow")
 
     version: str = "1.2"
     master_hash: str
     created_at: datetime = Field(default_factory=_now_utc)
     modified_at: datetime = Field(default_factory=_now_utc)
     keys: dict[str, APIKeyEntry] = Field(default_factory=dict)
+    notes: dict[str, Any] = Field(default_factory=dict)
+    mvx_keys: dict[str, Any] = Field(default_factory=dict)
 
     @property
     def entries(self) -> list[APIKeyEntry]:

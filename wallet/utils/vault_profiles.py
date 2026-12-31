@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -143,3 +144,51 @@ def _validate_name(name: str) -> None:
         raise ValueError(
             "Profile name must be 1-32 characters: letters, digits, hyphens, underscores."
         )
+
+
+@dataclass
+class ProfileInfo:
+    """Lightweight profile description used by the CLI."""
+
+    name: str
+    wallet_path: Path
+
+
+class VaultProfiles:
+    """CLI-facing profile manager backed by ProfileRegistry."""
+
+    def __init__(self, config: object) -> None:
+        self._wallet_path = Path(
+            getattr(config, "wallet_path", Path.home() / ".vaultkey" / "wallet.enc")
+        )
+        self._registry = ProfileRegistry(self._wallet_path.parent / "profiles.json")
+
+    def list_profiles(self) -> list[ProfileInfo]:
+        result: list[ProfileInfo] = []
+        for p in self._registry.list_all():
+            result.append(ProfileInfo(name=p["name"], wallet_path=Path(p["path"])))
+        return result
+
+    def current_profile(self) -> str | None:
+        active = self._registry.active
+        return active if active in self._registry.profiles else None
+
+    def create_profile(self, name: str) -> Path:
+        path = self._wallet_path.parent / f"{name}.enc"
+        self._registry.add(name, path)
+        return path
+
+    def use_profile(self, name: str) -> Path:
+        return self._registry.use(name)
+
+    def delete_profile(self, name: str) -> None:
+        path = self._registry.profiles.get(name)
+        if name == self._registry.active:
+            other = next((n for n in self._registry.profiles if n != name), _DEFAULT_PROFILE)
+            self._registry._data["active"] = other
+            self._registry._save()
+        self._registry.remove(name)
+        if path:
+            p = Path(path)
+            if p.exists():
+                p.unlink()

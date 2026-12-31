@@ -31,6 +31,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -206,3 +207,70 @@ def send_test_notification(
         {"name": "TestKey", "service": "vaultkey-test", "days_left": 3, "is_expired": False}
     ]
     return send_expiry_notification(test_warnings, cfg=cfg)
+
+
+class WebhookRegistry:
+    """Manage multiple registered webhook endpoints used by the CLI commands."""
+
+    def __init__(self, config: object) -> None:
+        wallet_path = Path(getattr(config, "wallet_path", Path.home() / ".vaultkey" / "wallet.enc"))
+        self._path = wallet_path.parent / "webhooks.json"
+
+    def _read(self) -> list[dict]:
+        if not self._path.exists():
+            return []
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        return data if isinstance(data, list) else []
+
+    def _write(self, hooks: list[dict]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(hooks, indent=2), encoding="utf-8")
+
+    def add(self, url: str, events: list[str] | None = None) -> str:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise ValueError("Webhook URL must start with http:// or https://")
+        wid = uuid.uuid4().hex
+        hooks = self._read()
+        hooks.append(
+            {
+                "id": wid,
+                "url": url,
+                "events": list(events or ["expiry", "rotate"]),
+                "enabled": True,
+            }
+        )
+        self._write(hooks)
+        return wid
+
+    def list(self) -> list[dict]:
+        return self._read()
+
+    def remove(self, webhook_id: str) -> bool:
+        hooks = self._read()
+        remaining = [h for h in hooks if not h.get("id", "").startswith(webhook_id)]
+        if len(remaining) == len(hooks):
+            raise KeyError(f"Webhook '{webhook_id}' not found.")
+        self._write(remaining)
+        return True
+
+    def test(self, webhook_id: str) -> bool:
+        for hook in self._read():
+            if hook.get("id", "").startswith(webhook_id):
+                cfg = WebhookConfig(url=hook["url"])
+                ok, _ = send_expiry_notification(
+                    [
+                        {
+                            "name": "TestKey",
+                            "service": "vaultkey-test",
+                            "days_left": 3,
+                            "is_expired": False,
+                        }
+                    ],
+                    cfg=cfg,
+                )
+                return ok
+        return False

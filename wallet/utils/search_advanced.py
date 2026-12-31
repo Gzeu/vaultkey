@@ -44,6 +44,22 @@ class SearchResult:
     score: int = 0
     matched_fields: list[str] = field(default_factory=list)
 
+    @property
+    def name(self) -> str:
+        return str(self.entry.name)
+
+    @property
+    def service(self) -> str:
+        return str(self.entry.service)
+
+    @property
+    def tags(self) -> list[str]:
+        return list(self.entry.tags)
+
+    @property
+    def description(self) -> str | None:
+        return self.entry.description
+
 
 # ------------------------------------------------------------------ #
 # Token types
@@ -271,11 +287,15 @@ def advanced_search(
 
     Returns:
         List of SearchResult sorted by relevance (score desc, then name asc).
-        Empty list if no matches or query is blank.
+        A blank query returns all entries with score 0 (subject to pre-filters).
     """
     query = query.strip()
     if not query:
-        return []
+        return [
+            SearchResult(entry=entry, score=0, matched_fields=[])
+            for entry in payload.keys.values()
+            if (include_revoked or entry.is_active) and (include_expired or not entry.is_expired)
+        ]
 
     tokens, mode = _parse_query(query)
     if not tokens:
