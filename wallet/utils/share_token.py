@@ -26,15 +26,14 @@ from __future__ import annotations
 import base64
 import json
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
+from typing import cast
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
 from wallet.core.kdf import KDFParams, derive_key
 
-_TOKEN_VERSION = "vk-share-v1"
+_TOKEN_VERSION = "vk-share-v1"  # noqa: S105 -- format identifier, not a credential  # noqa: S105 -- format identifier, not a credential
 
 
 # ------------------------------------------------------------------ #
@@ -46,8 +45,8 @@ def export_share_token(
     entry_name: str,
     entry_service: str,
     entry_tags: list[str],
-    entry_description: Optional[str],
-    entry_expires_at: Optional[datetime],
+    entry_description: str | None,
+    entry_expires_at: datetime | None,
     raw_value: str,
     passphrase: str,
 ) -> str:
@@ -90,12 +89,10 @@ def export_share_token(
         },
         "nonce_hex": nonce.hex(),
         "cipher_b64": base64.b64encode(cipher_bytes).decode(),
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
 
-    return base64.b64encode(
-        json.dumps(envelope, ensure_ascii=False).encode()
-    ).decode()
+    return base64.b64encode(json.dumps(envelope, ensure_ascii=False).encode()).decode()
 
 
 def import_share_token(token_str: str, passphrase: str) -> dict:
@@ -118,13 +115,11 @@ def import_share_token(token_str: str, passphrase: str) -> dict:
         raise ValueError(f"Invalid share token format: {exc}") from exc
 
     if envelope.get("version") != _TOKEN_VERSION:
-        raise ValueError(
-            f"Unsupported token version: {envelope.get('version')!r}"
-        )
+        raise ValueError(f"Unsupported token version: {envelope.get('version')!r}")
 
     kdf_data = envelope["kdf"]
     params = KDFParams(
-        salt=bytes.fromhex(kdf_data["salt_hex"]),
+        salt_hex=kdf_data["salt_hex"],
         time_cost=kdf_data["time_cost"],
         memory_cost=kdf_data["memory_cost"],
         parallelism=kdf_data["parallelism"],
@@ -141,7 +136,7 @@ def import_share_token(token_str: str, passphrase: str) -> dict:
         raise ValueError("Decryption failed — wrong passphrase or corrupted token.") from exc
 
     data = json.loads(plaintext.decode())
-    return data
+    return cast("dict", data)
 
 
 def write_token_file(token_str: str, path: Path) -> None:

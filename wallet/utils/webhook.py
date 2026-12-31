@@ -34,7 +34,6 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 _DEFAULT_CONFIG = Path.home() / ".vaultkey" / "webhook.json"
 _TIMEOUT_SECONDS = 8
@@ -55,7 +54,7 @@ class WebhookConfig:
 
 def load_webhook_config(
     config_path: Path = _DEFAULT_CONFIG,
-) -> Optional[WebhookConfig]:
+) -> WebhookConfig | None:
     """Load webhook config from disk. Returns None if not configured."""
     if not config_path.exists():
         return None
@@ -147,7 +146,7 @@ def _build_payload(format: str, warnings: list[dict]) -> dict:
 
 def send_expiry_notification(
     warnings: list[dict],
-    cfg: Optional[WebhookConfig] = None,
+    cfg: WebhookConfig | None = None,
     config_path: Path = _DEFAULT_CONFIG,
 ) -> tuple[bool, str]:
     """POST expiry alerts to the configured webhook URL.
@@ -167,7 +166,9 @@ def send_expiry_notification(
     if not warnings:
         return True, "No warnings to send."
 
-    filtered = [w for w in warnings if w.get("is_expired") or w.get("days_left", 999) <= cfg.min_days]
+    filtered = [
+        w for w in warnings if w.get("is_expired") or w.get("days_left", 999) <= cfg.min_days
+    ]
     if not filtered:
         return True, "No warnings within min_days threshold."
 
@@ -178,7 +179,7 @@ def send_expiry_notification(
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False, "Invalid webhook URL scheme (only http/https allowed)"
 
-    req = urllib.request.Request(
+    req = urllib.request.Request(  # noqa: S310 -- scheme validated above
         cfg.url,
         data=body,
         headers={"Content-Type": "application/json", "User-Agent": "VaultKey/1.3"},
@@ -186,14 +187,14 @@ def send_expiry_notification(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:  # nosec B310 -- scheme validated above
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:  # noqa: S310  # nosec B310 -- scheme validated above
             status = resp.status
             return status < 400, f"HTTP {status}"
     except urllib.error.HTTPError as e:
         return False, f"HTTP error {e.code}: {e.reason}"
     except urllib.error.URLError as e:
         return False, f"Connection error: {e.reason}"
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         return False, f"Unexpected error: {e}"
 
 

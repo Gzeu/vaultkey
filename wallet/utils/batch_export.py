@@ -25,9 +25,8 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -61,8 +60,9 @@ def _atomic_write(path: Path, data: bytes) -> None:
 # Encrypted JSON export
 # ------------------------------------------------------------------ #
 
+
 def export_encrypted(
-    payload: "WalletPayload",
+    payload: WalletPayload,
     master_key: bytes,
     output_path: Path,
     export_password: str,
@@ -95,21 +95,24 @@ def export_encrypted(
     for entry in payload.keys.values():
         try:
             value = decrypt_entry_value(
-                master_key, entry.id,
+                master_key,
+                entry.id,
                 bytes.fromhex(entry.nonce_hex),
                 bytes.fromhex(entry.cipher_hex),
             )
         except Exception:
             value = "[DECRYPTION_ERROR]"
 
-        entries_out.append({
-            "name": entry.name,
-            "value": value,
-            "service": entry.service,
-            "tags": ",".join(entry.tags),
-            "description": entry.description or "",
-            "expires": entry.expires_at.strftime("%Y-%m-%d") if entry.expires_at else "",
-        })
+        entries_out.append(
+            {
+                "name": entry.name,
+                "value": value,
+                "service": entry.service,
+                "tags": ",".join(entry.tags),
+                "description": entry.description or "",
+                "expires": entry.expires_at.strftime("%Y-%m-%d") if entry.expires_at else "",
+            }
+        )
 
     export_params = KDFParams.generate()
     export_key = derive_key(export_password, export_params)
@@ -125,8 +128,9 @@ def export_encrypted(
 # Redacted JSON export
 # ------------------------------------------------------------------ #
 
+
 def export_json_redacted(
-    payload: "WalletPayload",
+    payload: WalletPayload,
     output_path: Path,
 ) -> int:
     """
@@ -139,28 +143,30 @@ def export_json_redacted(
     """
     redacted_entries = []
     for entry in payload.keys.values():
-        redacted_entries.append({
-            "id": entry.id,
-            "name": entry.name,
-            "service": entry.service,
-            "prefix": entry.prefix or "",
-            "description": entry.description or "",
-            "tags": entry.tags,
-            "created_at": entry.created_at.isoformat(),
-            "updated_at": entry.updated_at.isoformat(),
-            "expires_at": entry.expires_at.isoformat() if entry.expires_at else None,
-            "last_accessed_at": (
-                entry.last_accessed_at.isoformat() if entry.last_accessed_at else None
-            ),
-            "access_count": entry.access_count,
-            "is_active": entry.is_active,
-            "status": entry.status_label,
-            "nonce_hex": _REDACTED,
-            "cipher_hex": _REDACTED,
-        })
+        redacted_entries.append(
+            {
+                "id": entry.id,
+                "name": entry.name,
+                "service": entry.service,
+                "prefix": entry.prefix or "",
+                "description": entry.description or "",
+                "tags": entry.tags,
+                "created_at": entry.created_at.isoformat(),
+                "updated_at": entry.updated_at.isoformat(),
+                "expires_at": entry.expires_at.isoformat() if entry.expires_at else None,
+                "last_accessed_at": (
+                    entry.last_accessed_at.isoformat() if entry.last_accessed_at else None
+                ),
+                "access_count": entry.access_count,
+                "is_active": entry.is_active,
+                "status": entry.status_label,
+                "nonce_hex": _REDACTED,
+                "cipher_hex": _REDACTED,
+            }
+        )
 
     output_data = {
-        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "exported_at": datetime.now(UTC).isoformat(),
         "wallet_version": payload.version,
         "total_entries": len(redacted_entries),
         "entries": redacted_entries,
@@ -176,8 +182,9 @@ def export_json_redacted(
 # Markdown report export
 # ------------------------------------------------------------------ #
 
+
 def export_markdown(
-    payload: "WalletPayload",
+    payload: WalletPayload,
     output_path: Path,
     include_stats: bool = True,
 ) -> int:
@@ -190,32 +197,33 @@ def export_markdown(
     Returns:
         Number of entries exported.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     entries = sorted(payload.keys.values(), key=lambda e: e.name.lower())
 
     lines = [
-        f"# VaultKey Inventory Report",
-        f"",
-        f"> **Security notice**: This document contains NO secret key values.",
+        "# VaultKey Inventory Report",
+        "",
+        "> **Security notice**: This document contains NO secret key values.",
         f"> Generated: {now.strftime('%Y-%m-%d %H:%M UTC')}",
         f"> Total entries: {len(entries)}",
-        f"",
+        "",
     ]
 
     if include_stats and entries:
         from wallet.utils.stats import compute_stats
+
         st = compute_stats(payload)
         lines += [
             "## Summary",
-            f"",
-            f"| Metric | Value |",
-            f"|--------|-------|",
+            "",
+            "| Metric | Value |",
+            "|--------|-------|",
             f"| Active | {st.active} |",
             f"| Expired | {st.expired} |",
             f"| Expiring soon | {st.expiring_soon} |",
             f"| Revoked | {st.revoked} |",
             f"| Vault score | {st.vault_score}/100 |",
-            f"",
+            "",
         ]
 
     lines += [
@@ -242,8 +250,9 @@ def export_markdown(
 # Dispatcher
 # ------------------------------------------------------------------ #
 
+
 def export_vault(
-    payload: "WalletPayload",
+    payload: WalletPayload,
     output_path: Path,
     fmt: ExportFormat,
     *,
@@ -270,13 +279,13 @@ def export_vault(
     """
     if fmt == "encrypted_json":
         if master_key is None or export_password is None:
-            raise ValueError(
-                "'encrypted_json' format requires master_key and export_password."
-            )
+            raise ValueError("'encrypted_json' format requires master_key and export_password.")
         return export_encrypted(payload, master_key, output_path, export_password)
     elif fmt == "json_redacted":
         return export_json_redacted(payload, output_path)
     elif fmt == "markdown":
         return export_markdown(payload, output_path, include_stats=include_stats)
     else:
-        raise ValueError(f"Unknown export format: '{fmt}'. Use encrypted_json, json_redacted, or markdown.")
+        raise ValueError(
+            f"Unknown export format: '{fmt}'. Use encrypted_json, json_redacted, or markdown."
+        )

@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def _load_payload() -> Any | None:  # type: ignore[return]
+def _load_payload() -> Any | None:
     """Try to load the wallet payload via the live session. Returns None on failure."""
     try:
         from wallet.core.session import SessionManager
@@ -33,7 +33,7 @@ def _load_payload() -> Any | None:  # type: ignore[return]
         storage = WalletStorage(cfg.wallet_path, cfg.backup_dir)
         data = storage.load(key)
         return WalletPayload.from_dict(data)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -42,9 +42,7 @@ def entry_names_completer(incomplete: str) -> list[str]:
     payload = _load_payload()
     if payload is None:
         return []
-    return [
-        e.name for e in payload.entries if e.name.lower().startswith(incomplete.lower())
-    ]
+    return [e.name for e in payload.entries if e.name.lower().startswith(incomplete.lower())]
 
 
 def service_names_completer(incomplete: str) -> list[str]:

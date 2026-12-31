@@ -17,7 +17,7 @@ Metrics computed:
     - Rotation lag: days since last update for active keys.
     - Keys never rotated (updated_at == created_at, older than threshold).
     - Average key age (days since creation).
-    - Overall vault security score (0–100).
+    - Overall vault security score (0-100).
 
 Scoring algorithm (simple, auditable):
     Start at 100. Deduct:
@@ -31,20 +31,21 @@ Scoring algorithm (simple, auditable):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from wallet.models.wallet import WalletPayload
 
-UNUSED_THRESHOLD_DAYS = 30      # key older than this with 0 accesses is "unused"
-STALE_THRESHOLD_DAYS = 90       # key not updated in this many days is "stale"
-TOP_ACCESSED_N = 10             # top N most-accessed keys to report
+UNUSED_THRESHOLD_DAYS = 30  # key older than this with 0 accesses is "unused"
+STALE_THRESHOLD_DAYS = 90  # key not updated in this many days is "stale"
+TOP_ACCESSED_N = 10  # top N most-accessed keys to report
 
 
 @dataclass
 class KeyAgeStat:
     """Age/rotation data for a single key."""
+
     name: str
     service: str
     days_since_created: int
@@ -60,6 +61,7 @@ class VaultStats:
 
     All counts are integers. All lists are sorted by relevance.
     """
+
     # Counts
     total: int = 0
     active: int = 0
@@ -86,10 +88,10 @@ class VaultStats:
     vault_score: int = 100
 
     # Metadata
-    computed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    computed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
-def compute_stats(payload: "WalletPayload") -> VaultStats:
+def compute_stats(payload: WalletPayload) -> VaultStats:
     """
     Compute comprehensive statistics from a WalletPayload.
 
@@ -99,7 +101,7 @@ def compute_stats(payload: "WalletPayload") -> VaultStats:
     Returns:
         A VaultStats dataclass with all metrics populated.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     entries = list(payload.keys.values())
     stats = VaultStats(total=len(entries))
 
@@ -145,14 +147,16 @@ def compute_stats(payload: "WalletPayload") -> VaultStats:
         svc = entry.service.lower()
         stats.service_distribution[svc] = stats.service_distribution.get(svc, 0) + 1
 
-        age_data.append(KeyAgeStat(
-            name=entry.name,
-            service=entry.service,
-            days_since_created=days_created,
-            days_since_updated=days_updated,
-            access_count=entry.access_count,
-            status=entry.status_label,
-        ))
+        age_data.append(
+            KeyAgeStat(
+                name=entry.name,
+                service=entry.service,
+                days_since_created=days_created,
+                days_since_updated=days_updated,
+                access_count=entry.access_count,
+                status=entry.status_label,
+            )
+        )
 
     # Averages
     n = len(entries)
@@ -160,21 +164,17 @@ def compute_stats(payload: "WalletPayload") -> VaultStats:
     stats.average_rotation_lag_days = round(total_lag / n, 1)
 
     # Most accessed
-    stats.most_accessed = sorted(
-        age_data, key=lambda x: x.access_count, reverse=True
-    )[:TOP_ACCESSED_N]
+    stats.most_accessed = sorted(age_data, key=lambda x: x.access_count, reverse=True)[
+        :TOP_ACCESSED_N
+    ]
 
     # Unused keys
     stats.unused_keys = [
-        a for a in age_data
-        if a.access_count == 0 and a.days_since_created >= UNUSED_THRESHOLD_DAYS
+        a for a in age_data if a.access_count == 0 and a.days_since_created >= UNUSED_THRESHOLD_DAYS
     ]
 
     # Stale (never rotated and old)
-    stats.stale_keys = [
-        a for a in age_data
-        if a.days_since_updated >= STALE_THRESHOLD_DAYS
-    ]
+    stats.stale_keys = [a for a in age_data if a.days_since_updated >= STALE_THRESHOLD_DAYS]
 
     # Sort distributions by count desc
     stats.tag_distribution = dict(
@@ -233,7 +233,5 @@ def format_stats_report(stats: VaultStats) -> str:
         lines.append("")
         lines.append(f"Stale keys ({len(stats.stale_keys)}) — not rotated in 90+ days:")
         for a in stats.stale_keys[:5]:
-            lines.append(
-                f"  {a.name:30s} {a.days_since_updated}d since last rotation"
-            )
+            lines.append(f"  {a.name:30s} {a.days_since_updated}d since last rotation")
     return "\n".join(lines)

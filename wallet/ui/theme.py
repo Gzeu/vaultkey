@@ -24,20 +24,21 @@ from __future__ import annotations
 import logging
 import os
 import platform
-from enum import Enum
+import shutil
+from enum import StrEnum
 from pathlib import Path
-from typing import Optional
 
 log = logging.getLogger(__name__)
 
 _THEME_FILE_NAME = "theme"
 
 
-class ThemeMode(str, Enum):
+class ThemeMode(StrEnum):
     """Available theme modes."""
+
     DARK = "dark"
     LIGHT = "light"
-    AUTO = "auto"   # follow OS preference
+    AUTO = "auto"  # follow OS preference
 
 
 # ────────────────────────────────────────────
@@ -46,33 +47,33 @@ class ThemeMode(str, Enum):
 # ────────────────────────────────────────────
 
 _PALETTE_DARK = {
-    "bg":              "#171614",
-    "surface":         "#1c1b19",
-    "surface_2":       "#201f1d",
-    "border":          "#393836",
-    "text":            "#cdccca",
-    "text_muted":      "#797876",
-    "primary":         "#4f98a3",
-    "primary_hover":   "#227f8b",
-    "success":         "#6daa45",
-    "error":           "#d163a7",
-    "warning":         "#bb653b",
-    "gold":            "#e8af34",
+    "bg": "#171614",
+    "surface": "#1c1b19",
+    "surface_2": "#201f1d",
+    "border": "#393836",
+    "text": "#cdccca",
+    "text_muted": "#797876",
+    "primary": "#4f98a3",
+    "primary_hover": "#227f8b",
+    "success": "#6daa45",
+    "error": "#d163a7",
+    "warning": "#bb653b",
+    "gold": "#e8af34",
 }
 
 _PALETTE_LIGHT = {
-    "bg":              "#f7f6f2",
-    "surface":         "#f9f8f5",
-    "surface_2":       "#fbfbf9",
-    "border":          "#d4d1ca",
-    "text":            "#28251d",
-    "text_muted":      "#7a7974",
-    "primary":         "#01696f",
-    "primary_hover":   "#0c4e54",
-    "success":         "#437a22",
-    "error":           "#a12c7b",
-    "warning":         "#964219",
-    "gold":            "#d19900",
+    "bg": "#f7f6f2",
+    "surface": "#f9f8f5",
+    "surface_2": "#fbfbf9",
+    "border": "#d4d1ca",
+    "text": "#28251d",
+    "text_muted": "#7a7974",
+    "primary": "#01696f",
+    "primary_hover": "#0c4e54",
+    "success": "#437a22",
+    "error": "#a12c7b",
+    "warning": "#964219",
+    "gold": "#d19900",
 }
 
 
@@ -85,7 +86,7 @@ class ThemeManager:
                     Defaults to XDG_DATA_HOME/vaultkey.
     """
 
-    def __init__(self, config_dir: Optional[Path] = None) -> None:
+    def __init__(self, config_dir: Path | None = None) -> None:
         self._config_dir = config_dir or self._default_config_dir()
         self._theme_file = self._config_dir / _THEME_FILE_NAME
         self._mode: ThemeMode = self._load_persisted() or ThemeMode.AUTO
@@ -137,6 +138,7 @@ class ThemeManager:
         """
         try:
             import customtkinter as ctk
+
             ctk_mode = "Dark" if self.effective_mode == ThemeMode.DARK else "Light"
             ctk.set_appearance_mode(ctk_mode)
             log.debug("Applied '%s' theme to CustomTkinter.", ctk_mode)
@@ -170,18 +172,21 @@ class ThemeManager:
         """
         try:
             from rich.theme import Theme as RichTheme
+
             p = self.palette()
-            return RichTheme({
-                "info":     f"{p['primary']}",
-                "success":  f"{p['success']}",
-                "warning":  f"{p['warning']}",
-                "error":    f"{p['error']}",
-                "muted":    f"{p['text_muted']}",
-                "gold":     f"{p['gold']}",
-                "key.name": f"bold {p['primary']}",
-                "key.value":f"{p['text']}",
-                "header":   f"bold {p['text']}",
-            })
+            return RichTheme(
+                {
+                    "info": f"{p['primary']}",
+                    "success": f"{p['success']}",
+                    "warning": f"{p['warning']}",
+                    "error": f"{p['error']}",
+                    "muted": f"{p['text_muted']}",
+                    "gold": f"{p['gold']}",
+                    "key.name": f"bold {p['primary']}",
+                    "key.value": f"{p['text']}",
+                    "header": f"bold {p['text']}",
+                }
+            )
         except ImportError:
             return None  # type: ignore[return-value]
 
@@ -206,13 +211,14 @@ class ThemeManager:
                 return self._detect_macos()
             else:
                 return self._detect_linux()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.debug("OS theme detection failed (%s), defaulting to dark.", exc)
             return ThemeMode.DARK
 
     @staticmethod
     def _detect_windows() -> ThemeMode:
-        import winreg  # noqa: PLC0415
+        import winreg
+
         key = winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -223,10 +229,16 @@ class ThemeManager:
 
     @staticmethod
     def _detect_macos() -> ThemeMode:
-        import subprocess  # noqa: PLC0415
-        result = subprocess.run(
-            ["defaults", "read", "-g", "AppleInterfaceStyle"],
-            capture_output=True, text=True, timeout=2,
+        import subprocess
+
+        defaults_bin = shutil.which("defaults")
+        if not defaults_bin:
+            return ThemeMode.LIGHT
+        result = subprocess.run(  # noqa: S603
+            [defaults_bin, "read", "-g", "AppleInterfaceStyle"],
+            capture_output=True,
+            text=True,
+            timeout=2,
         )
         return ThemeMode.DARK if "Dark" in result.stdout else ThemeMode.LIGHT
 
@@ -234,17 +246,23 @@ class ThemeManager:
     def _detect_linux() -> ThemeMode:
         # Method 1: GNOME/GTK via gsettings
         try:
-            import subprocess  # noqa: PLC0415
-            result = subprocess.run(
-                ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
-                capture_output=True, text=True, timeout=2,
+            import subprocess
+
+            gsettings_bin = shutil.which("gsettings")
+            if not gsettings_bin:
+                return ThemeMode.DARK
+            result = subprocess.run(  # noqa: S603
+                [gsettings_bin, "get", "org.gnome.desktop.interface", "color-scheme"],
+                capture_output=True,
+                text=True,
+                timeout=2,
             )
             if "dark" in result.stdout.lower():
                 return ThemeMode.DARK
             if "light" in result.stdout.lower() or result.returncode == 0:
                 return ThemeMode.LIGHT
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:
+            log.debug("Theme detection failed: %s", exc)
 
         # Method 2: GTK_THEME env var
         gtk_theme = os.environ.get("GTK_THEME", "").lower()
@@ -257,15 +275,21 @@ class ThemeManager:
         kde_colors = os.environ.get("KDE_SESSION_VERSION", "")
         if kde_colors:
             try:
-                import subprocess  # noqa: PLC0415
-                result = subprocess.run(
-                    ["kreadconfig5", "--group", "General", "--key", "ColorScheme"],
-                    capture_output=True, text=True, timeout=2,
+                import subprocess
+
+                kread_bin = shutil.which("kreadconfig5")
+                if not kread_bin:
+                    return ThemeMode.DARK
+                result = subprocess.run(  # noqa: S603
+                    [kread_bin, "--group", "General", "--key", "ColorScheme"],
+                    capture_output=True,
+                    text=True,
+                    timeout=2,
                 )
                 if "dark" in result.stdout.lower():
                     return ThemeMode.DARK
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:
+                log.debug("KDE theme detection failed: %s", exc)
 
         # Default: dark (most developer-friendly)
         return ThemeMode.DARK
@@ -278,7 +302,7 @@ class ThemeManager:
         except OSError as exc:
             log.warning("Could not persist theme setting: %s", exc)
 
-    def _load_persisted(self) -> Optional[ThemeMode]:
+    def _load_persisted(self) -> ThemeMode | None:
         """Load persisted theme from disk, return None if not found."""
         try:
             raw = self._theme_file.read_text(encoding="utf-8").strip().lower()

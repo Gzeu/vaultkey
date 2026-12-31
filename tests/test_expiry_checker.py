@@ -96,7 +96,7 @@ def test_total_equals_all_categories(mixed_payload):
 def test_checker_on_expired_callback(make_entry):
     """E7: on_expired callback fired for expired entries."""
     from wallet.models.wallet import WalletPayload
-    payload = WalletPayload(entries=[])
+    payload = WalletPayload(master_hash="test-hash")
     past = datetime.now(timezone.utc) - timedelta(days=1)
     payload.add_entry(make_entry(name="old-key", expires_at=past))
 
@@ -110,7 +110,7 @@ def test_checker_on_expired_callback(make_entry):
 def test_checker_on_warning_callback(make_entry):
     """E8: on_warning callback fired for entries expiring soon."""
     from wallet.models.wallet import WalletPayload
-    payload = WalletPayload(entries=[])
+    payload = WalletPayload(master_hash="test-hash")
     soon = datetime.now(timezone.utc) + timedelta(days=10)
     payload.add_entry(make_entry(name="soon-key", expires_at=soon))
 
@@ -124,7 +124,7 @@ def test_checker_on_warning_callback(make_entry):
 def test_checker_no_callback_for_ok(make_entry):
     """E9: neither callback fires for entries far in the future."""
     from wallet.models.wallet import WalletPayload
-    payload = WalletPayload(entries=[])
+    payload = WalletPayload(master_hash="test-hash")
     far = datetime.now(timezone.utc) + timedelta(days=999)
     payload.add_entry(make_entry(name="safe-key", expires_at=far))
 
@@ -153,7 +153,7 @@ def test_checker_thread_lifecycle(mixed_payload):
 def test_warn_days_7(make_entry):
     """E11: custom warn_days=7 — 10-day-away entry lands in .ok."""
     from wallet.models.wallet import WalletPayload
-    payload = WalletPayload(entries=[])
+    payload = WalletPayload(master_hash="test-hash")
     ten_days = datetime.now(timezone.utc) + timedelta(days=10)
     payload.add_entry(make_entry(name="ten-day", expires_at=ten_days))
 

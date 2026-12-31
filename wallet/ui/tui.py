@@ -33,33 +33,30 @@ Key bindings:
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import secrets
 import string
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
+from typing import ClassVar
 
-from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Grid, Horizontal, ScrollableContainer, Vertical
+from textual.containers import Container, Horizontal, ScrollableContainer, Vertical
 from textual.reactive import reactive
 from textual.screen import ModalScreen, Screen
 from textual.widgets import (
     Button,
-    Checkbox,
     DataTable,
     Footer,
     Header,
     Input,
     Label,
-    ProgressBar,
     Select,
     Static,
     TabbedContent,
     TabPane,
-    TextArea,
 )
-
 from wallet.core.crypto import decrypt_entry_value, encrypt_entry_value
 from wallet.core.health import analyze_entry, analyze_wallet
 from wallet.core.session import SessionManager, WalletLockedException
@@ -69,6 +66,8 @@ from wallet.models.wallet import APIKeyEntry, WalletPayload
 from wallet.utils.audit import read_audit_log
 from wallet.utils.clipboard import copy_to_clipboard
 from wallet.utils.prefix_detect import mask_key
+
+_log = logging.getLogger(__name__)
 
 cfg = WalletConfig()
 session = SessionManager()
@@ -190,7 +189,8 @@ Screen { background: $background; }
 # Utility
 # ================================================================== #
 
-def _fmt_dt(dt: Optional[datetime]) -> str:
+
+def _fmt_dt(dt: datetime | None) -> str:
     if dt is None:
         return "—"
     return dt.strftime("%Y-%m-%d %H:%M")
@@ -200,7 +200,7 @@ def _expiry_status(entry: APIKeyEntry) -> tuple[str, str]:
     """Return (label, css_class) for expiry."""
     if entry.expires_at is None:
         return ("—", "expiry-ok")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     delta = entry.expires_at - now
     if delta.total_seconds() < 0:
         return ("EXPIRED", "expiry-expired")
@@ -225,6 +225,7 @@ def _generate_secret(length: int = 32, charset: str = "all") -> str:
 # Modals
 # ================================================================== #
 
+
 class ConfirmDeleteModal(ModalScreen[bool]):
     """Ask user to confirm deletion. Returns True if confirmed."""
 
@@ -235,16 +236,15 @@ class ConfirmDeleteModal(ModalScreen[bool]):
         self._name = entry_name
 
     def compose(self) -> ComposeResult:
-        with Container(classes="modal-outer"):
-            with Vertical(classes="modal-box"):
-                yield Label("🗑️ Delete Key", classes="modal-title")
-                yield Label(
-                    f"Are you sure you want to permanently delete:\n\n    [bold]{self._name}[/bold]\n\nThis cannot be undone.",
-                    markup=True,
-                )
-                with Horizontal(classes="modal-actions"):
-                    yield Button("Cancel", variant="default", id="btn-cancel")
-                    yield Button("Delete", variant="error", id="btn-confirm")
+        with Container(classes="modal-outer"), Vertical(classes="modal-box"):
+            yield Label("🗑️ Delete Key", classes="modal-title")
+            yield Label(
+                f"Are you sure you want to permanently delete:\n\n    [bold]{self._name}[/bold]\n\nThis cannot be undone.",
+                markup=True,
+            )
+            with Horizontal(classes="modal-actions"):
+                yield Button("Cancel", variant="default", id="btn-cancel")
+                yield Button("Delete", variant="error", id="btn-confirm")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "btn-confirm")
@@ -281,41 +281,42 @@ class KeyDetailModal(ModalScreen):
             ("Key preview", mask_key("?" * 32)),  # never show real value
         ]
 
-        with Container(classes="modal-outer"):
-            with Vertical(classes="modal-box"):
-                yield Label(f"🔑 {e.name}", classes="modal-title")
-                with ScrollableContainer():
-                    for k, v in rows:
-                        with Horizontal(classes="modal-row"):
-                            yield Label(f"{k}:", classes="modal-label")
-                            yield Label(v, markup=False)
-                with Horizontal(classes="modal-actions"):
-                    yield Button("Copy Value", variant="primary", id="btn-copy")
-                    yield Button("Close", variant="default", id="btn-close")
+        with Container(classes="modal-outer"), Vertical(classes="modal-box"):
+            yield Label(f"🔑 {e.name}", classes="modal-title")
+            with ScrollableContainer():
+                for k, v in rows:
+                    with Horizontal(classes="modal-row"):
+                        yield Label(f"{k}:", classes="modal-label")
+                        yield Label(v, markup=False)
+            with Horizontal(classes="modal-actions"):
+                yield Button("Copy Value", variant="primary", id="btn-copy")
+                yield Button("Close", variant="default", id="btn-close")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-copy":
             try:
                 value = decrypt_entry_value(
-                    self._master_key, self._entry.id,
+                    self._master_key,
+                    self._entry.id,
                     bytes.fromhex(self._entry.nonce_hex),
                     bytes.fromhex(self._entry.cipher_hex),
                 )
-                copy_to_clipboard(value, key_name=self._entry.name,
-                                  timeout=cfg.clipboard_clear_seconds)
+                copy_to_clipboard(
+                    value, key_name=self._entry.name, timeout=cfg.clipboard_clear_seconds
+                )
                 self._entry.access_count += 1
-                self._entry.last_accessed_at = datetime.now(timezone.utc)
+                self._entry.last_accessed_at = datetime.now(UTC)
                 self.app.notify(  # type: ignore[attr-defined]
                     f"Copied. Clears in {cfg.clipboard_clear_seconds}s.",
                     severity="information",
                 )
-            except Exception as ex:  # noqa: BLE001
+            except Exception as ex:
                 self.app.notify(f"Error: {ex}", severity="error")  # type: ignore[attr-defined]
         elif event.button.id == "btn-close":
             self.dismiss()
 
 
-class AddKeyModal(ModalScreen[Optional[dict]]):
+class AddKeyModal(ModalScreen[dict | None]):
     """
     Modal to add a new API key entry.
     Returns a dict with form data, or None on cancel.
@@ -324,36 +325,35 @@ class AddKeyModal(ModalScreen[Optional[dict]]):
     CSS = _COMMON_CSS
 
     def compose(self) -> ComposeResult:
-        with Container(classes="modal-outer"):
-            with Vertical(classes="modal-box"):
-                yield Label("➕ Add New Key", classes="modal-title")
-                with ScrollableContainer():
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Name *", classes="modal-label")
-                        yield Input(placeholder="my-openai-key", id="f-name")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Value *", classes="modal-label")
-                        yield Input(placeholder="sk-...", password=True, id="f-value")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Service", classes="modal-label")
-                        yield Input(placeholder="OpenAI", id="f-service")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Description", classes="modal-label")
-                        yield Input(placeholder="Production key", id="f-description")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Tags", classes="modal-label")
-                        yield Input(placeholder="prod, openai, ml", id="f-tags")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Expires (YYYY-MM-DD)", classes="modal-label")
-                        yield Input(placeholder="2026-12-31", id="f-expires")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Environment", classes="modal-label")
-                        yield Input(placeholder="production", id="f-environment")
-                yield Label("", id="add-error", classes="error-label")
-                with Horizontal(classes="modal-actions"):
-                    yield Button("Cancel", variant="default", id="btn-cancel")
-                    yield Button("🔒 Generate", variant="default", id="btn-generate")
-                    yield Button("➕ Add", variant="primary", id="btn-add")
+        with Container(classes="modal-outer"), Vertical(classes="modal-box"):
+            yield Label("+ Add New Key", classes="modal-title")
+            with ScrollableContainer():
+                with Horizontal(classes="modal-row"):
+                    yield Label("Name *", classes="modal-label")
+                    yield Input(placeholder="my-openai-key", id="f-name")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Value *", classes="modal-label")
+                    yield Input(placeholder="sk-...", password=True, id="f-value")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Service", classes="modal-label")
+                    yield Input(placeholder="OpenAI", id="f-service")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Description", classes="modal-label")
+                    yield Input(placeholder="Production key", id="f-description")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Tags", classes="modal-label")
+                    yield Input(placeholder="prod, openai, ml", id="f-tags")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Expires (YYYY-MM-DD)", classes="modal-label")
+                    yield Input(placeholder="2026-12-31", id="f-expires")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Environment", classes="modal-label")
+                    yield Input(placeholder="production", id="f-environment")
+            yield Label("", id="add-error", classes="error-label")
+            with Horizontal(classes="modal-actions"):
+                yield Button("Cancel", variant="default", id="btn-cancel")
+                yield Button("🔒 Generate", variant="default", id="btn-generate")
+                yield Button("+ Add", variant="primary", id="btn-add")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-cancel":
@@ -379,12 +379,10 @@ class AddKeyModal(ModalScreen[Optional[dict]]):
             return
 
         expires_raw = self.query_one("#f-expires", Input).value.strip()
-        expires_at: Optional[datetime] = None
+        expires_at: datetime | None = None
         if expires_raw:
             try:
-                expires_at = datetime.strptime(expires_raw, "%Y-%m-%d").replace(
-                    tzinfo=timezone.utc
-                )
+                expires_at = datetime.strptime(expires_raw, "%Y-%m-%d").replace(tzinfo=UTC)
             except ValueError:
                 error.update("❌ Invalid date format (use YYYY-MM-DD)")
                 return
@@ -392,18 +390,20 @@ class AddKeyModal(ModalScreen[Optional[dict]]):
         tags_raw = self.query_one("#f-tags", Input).value
         tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
 
-        self.dismiss({
-            "name": name,
-            "value": value,
-            "service": self.query_one("#f-service", Input).value.strip(),
-            "description": self.query_one("#f-description", Input).value.strip(),
-            "tags": tags,
-            "expires_at": expires_at,
-            "environment": self.query_one("#f-environment", Input).value.strip(),
-        })
+        self.dismiss(
+            {
+                "name": name,
+                "value": value,
+                "service": self.query_one("#f-service", Input).value.strip(),
+                "description": self.query_one("#f-description", Input).value.strip(),
+                "tags": tags,
+                "expires_at": expires_at,
+                "environment": self.query_one("#f-environment", Input).value.strip(),
+            }
+        )
 
 
-class EditKeyModal(ModalScreen[Optional[dict]]):
+class EditKeyModal(ModalScreen[dict | None]):
     """Edit an existing entry (cannot change value here — security)."""
 
     CSS = _COMMON_CSS
@@ -415,37 +415,40 @@ class EditKeyModal(ModalScreen[Optional[dict]]):
     def compose(self) -> ComposeResult:
         e = self._entry
         expires_str = e.expires_at.strftime("%Y-%m-%d") if e.expires_at else ""
-        with Container(classes="modal-outer"):
-            with Vertical(classes="modal-box"):
-                yield Label(f"✏️ Edit: {e.name}", classes="modal-title")
-                with ScrollableContainer():
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Service", classes="modal-label")
-                        yield Input(value=e.service or "", id="f-service")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Description", classes="modal-label")
-                        yield Input(value=e.description or "", id="f-description")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Tags", classes="modal-label")
-                        yield Input(value=", ".join(e.tags), id="f-tags")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Expires (YYYY-MM-DD)", classes="modal-label")
-                        yield Input(value=expires_str, id="f-expires")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Environment", classes="modal-label")
-                        yield Input(value=getattr(e, "environment", "") or "", id="f-environment")
-                    with Horizontal(classes="modal-row"):
-                        yield Label("Status", classes="modal-label")
-                        yield Select(
-                            [("active", "active"), ("revoked", "revoked"),
-                             ("expired", "expired"), ("deprecated", "deprecated")],
-                            value=e.status_label,
-                            id="f-status",
-                        )
-                yield Label("", id="edit-error", classes="error-label")
-                with Horizontal(classes="modal-actions"):
-                    yield Button("Cancel", variant="default", id="btn-cancel")
-                    yield Button("✅ Save", variant="primary", id="btn-save")
+        with Container(classes="modal-outer"), Vertical(classes="modal-box"):
+            yield Label(f"✏️ Edit: {e.name}", classes="modal-title")
+            with ScrollableContainer():
+                with Horizontal(classes="modal-row"):
+                    yield Label("Service", classes="modal-label")
+                    yield Input(value=e.service or "", id="f-service")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Description", classes="modal-label")
+                    yield Input(value=e.description or "", id="f-description")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Tags", classes="modal-label")
+                    yield Input(value=", ".join(e.tags), id="f-tags")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Expires (YYYY-MM-DD)", classes="modal-label")
+                    yield Input(value=expires_str, id="f-expires")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Environment", classes="modal-label")
+                    yield Input(value=getattr(e, "environment", "") or "", id="f-environment")
+                with Horizontal(classes="modal-row"):
+                    yield Label("Status", classes="modal-label")
+                    yield Select(
+                        [
+                            ("active", "active"),
+                            ("revoked", "revoked"),
+                            ("expired", "expired"),
+                            ("deprecated", "deprecated"),
+                        ],
+                        value=e.status_label,
+                        id="f-status",
+                    )
+            yield Label("", id="edit-error", classes="error-label")
+            with Horizontal(classes="modal-actions"):
+                yield Button("Cancel", variant="default", id="btn-cancel")
+                yield Button("✅ Save", variant="primary", id="btn-save")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "btn-cancel":
@@ -456,12 +459,10 @@ class EditKeyModal(ModalScreen[Optional[dict]]):
     def _submit(self) -> None:
         error = self.query_one("#edit-error", Label)
         expires_raw = self.query_one("#f-expires", Input).value.strip()
-        expires_at: Optional[datetime] = None
+        expires_at: datetime | None = None
         if expires_raw:
             try:
-                expires_at = datetime.strptime(expires_raw, "%Y-%m-%d").replace(
-                    tzinfo=timezone.utc
-                )
+                expires_at = datetime.strptime(expires_raw, "%Y-%m-%d").replace(tzinfo=UTC)
             except ValueError:
                 error.update("❌ Invalid date format (use YYYY-MM-DD)")
                 return
@@ -470,14 +471,16 @@ class EditKeyModal(ModalScreen[Optional[dict]]):
         tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
         status_sel = self.query_one("#f-status", Select)
 
-        self.dismiss({
-            "service": self.query_one("#f-service", Input).value.strip(),
-            "description": self.query_one("#f-description", Input).value.strip(),
-            "tags": tags,
-            "expires_at": expires_at,
-            "environment": self.query_one("#f-environment", Input).value.strip(),
-            "status": str(status_sel.value) if status_sel.value else "active",
-        })
+        self.dismiss(
+            {
+                "service": self.query_one("#f-service", Input).value.strip(),
+                "description": self.query_one("#f-description", Input).value.strip(),
+                "tags": tags,
+                "expires_at": expires_at,
+                "environment": self.query_one("#f-environment", Input).value.strip(),
+                "status": str(status_sel.value) if status_sel.value else "active",
+            }
+        )
 
 
 class GeneratorModal(ModalScreen):
@@ -487,27 +490,28 @@ class GeneratorModal(ModalScreen):
     _generated: reactive[str] = reactive("")
 
     def compose(self) -> ComposeResult:
-        with Container(classes="modal-outer"):
-            with Vertical(classes="modal-box"):
-                yield Label("🎲 Secret Generator", classes="modal-title")
-                with Horizontal(classes="modal-row"):
-                    yield Label("Length", classes="modal-label")
-                    yield Input(value="32", id="g-length")
-                with Horizontal(classes="modal-row"):
-                    yield Label("Charset", classes="modal-label")
-                    yield Select(
-                        [("All (letters+digits+symbols)", "all"),
-                         ("Alphanumeric", "alphanum"),
-                         ("Hex (lowercase)", "hex"),
-                         ("Letters only", "alpha")],
-                        value="all",
-                        id="g-charset",
-                    )
-                yield Static("(output)", id="g-output", classes="gen-output")
-                with Horizontal(classes="modal-actions"):
-                    yield Button("Close", variant="default", id="btn-close")
-                    yield Button("🔄 Generate", variant="primary", id="btn-generate")
-                    yield Button("📋 Copy", variant="success", id="btn-copy")
+        with Container(classes="modal-outer"), Vertical(classes="modal-box"):
+            yield Label("🎲 Secret Generator", classes="modal-title")
+            with Horizontal(classes="modal-row"):
+                yield Label("Length", classes="modal-label")
+                yield Input(value="32", id="g-length")
+            with Horizontal(classes="modal-row"):
+                yield Label("Charset", classes="modal-label")
+                yield Select(
+                    [
+                        ("All (letters+digits+symbols)", "all"),
+                        ("Alphanumeric", "alphanum"),
+                        ("Hex (lowercase)", "hex"),
+                        ("Letters only", "alpha"),
+                    ],
+                    value="all",
+                    id="g-charset",
+                )
+            yield Static("(output)", id="g-output", classes="gen-output")
+            with Horizontal(classes="modal-actions"):
+                yield Button("Close", variant="default", id="btn-close")
+                yield Button("🔄 Generate", variant="primary", id="btn-generate")
+                yield Button("📋 Copy", variant="success", id="btn-copy")
 
     def on_mount(self) -> None:
         self._do_generate()
@@ -517,8 +521,9 @@ class GeneratorModal(ModalScreen):
             self._do_generate()
         elif event.button.id == "btn-copy":
             if self._generated:
-                copy_to_clipboard(self._generated, key_name="generated",
-                                  timeout=cfg.clipboard_clear_seconds)
+                copy_to_clipboard(
+                    self._generated, key_name="generated", timeout=cfg.clipboard_clear_seconds
+                )
                 self.app.notify("Copied to clipboard!", severity="information")  # type: ignore
         elif event.button.id == "btn-close":
             self.dismiss()
@@ -539,10 +544,13 @@ class GeneratorModal(ModalScreen):
 # Unlock Screen
 # ================================================================== #
 
+
 class UnlockScreen(Screen):
     """Full-screen password prompt with brute-force counter."""
 
-    CSS = _COMMON_CSS + """
+    CSS = (
+        _COMMON_CSS
+        + """
     UnlockScreen { align: center middle; }
     #unlock-container {
         width: 64;
@@ -562,13 +570,13 @@ class UnlockScreen(Screen):
         height: 1;
     }
     """
+    )
 
     def compose(self) -> ComposeResult:
         with Container(id="unlock-container"):
             yield Label("🔐 VaultKey", id="unlock-title")
             yield Label("Master password:", markup=False)
-            yield Input(placeholder="Enter master password",
-                        password=True, id="password-input")
+            yield Input(placeholder="Enter master password", password=True, id="password-input")
             yield Button("Unlock ▶", variant="primary", id="unlock-btn")
             yield Label("", id="error-label", classes="error-label")
             yield Label("", id="attempts-label")
@@ -585,6 +593,7 @@ class UnlockScreen(Screen):
 
     def _attempt_unlock(self) -> None:
         from wallet.core.kdf import derive_key, verify_master_password
+
         password = self.query_one("#password-input", Input).value
         error_label = self.query_one("#error-label", Label)
         attempts_label = self.query_one("#attempts-label", Label)
@@ -594,7 +603,7 @@ class UnlockScreen(Screen):
             key = derive_key(password, params)
             data = storage.load(key)
             payload = WalletPayload.from_dict(data)
-        except Exception:  # noqa: BLE001
+        except Exception:
             session.record_failed_attempt()
             fa = session.info["failed_attempts"]
             error_label.update("❌ Wrong password")
@@ -602,7 +611,6 @@ class UnlockScreen(Screen):
             self.query_one("#password-input", Input).value = ""
             return
 
-        from wallet.core.kdf import verify_master_password
         if not verify_master_password(password, payload.master_hash):
             session.record_failed_attempt()
             fa = session.info["failed_attempts"]
@@ -618,6 +626,7 @@ class UnlockScreen(Screen):
 # ================================================================== #
 # Tab Panels
 # ================================================================== #
+
 
 class KeysPanel(Container):
     """DataTable of all API keys with live search, add/edit/delete/copy."""
@@ -636,14 +645,13 @@ class KeysPanel(Container):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="search-bar"):
-            yield Input(placeholder="🔍  Search by name, service, or tag…",
-                        id="search-input")
+            yield Input(placeholder="🔍  Search by name, service, or tag…", id="search-input")
         with Horizontal(id="keys-actions"):
-            yield Button("➕ Add", variant="success", id="btn-add")
+            yield Button("+ Add", variant="success", id="btn-add")
             yield Button("✏️ Edit", variant="default", id="btn-edit")
             yield Button("🗑️ Delete", variant="error", id="btn-delete")
             yield Button("📋 Copy", variant="primary", id="btn-copy")
-            yield Button("ℹ️ Info", variant="default", id="btn-info")
+            yield Button("i Info", variant="default", id="btn-info")
             yield Button("🎲 Generate", variant="default", id="btn-gen")
         yield DataTable(id="keys-table", cursor_type="row")
         yield Static(
@@ -654,8 +662,13 @@ class KeysPanel(Container):
     def on_mount(self) -> None:
         table = self.query_one("#keys-table", DataTable)
         table.add_columns(
-            "Name", "Service", "Tags", "Added",
-            "Expires", "Health", "Times Used",
+            "Name",
+            "Service",
+            "Tags",
+            "Added",
+            "Expires",
+            "Health",
+            "Times Used",
         )
         self._refresh_table()
 
@@ -697,7 +710,7 @@ class KeysPanel(Container):
                 key=e.id,
             )
 
-    def selected_entry(self) -> Optional[APIKeyEntry]:
+    def selected_entry(self) -> APIKeyEntry | None:
         table = self.query_one("#keys-table", DataTable)
         if not self._filtered or table.cursor_row < 0:
             return None
@@ -712,25 +725,23 @@ class KeysPanel(Container):
             return
         try:
             value = decrypt_entry_value(
-                self._master_key, entry.id,
+                self._master_key,
+                entry.id,
                 bytes.fromhex(entry.nonce_hex),
                 bytes.fromhex(entry.cipher_hex),
             )
-            copy_to_clipboard(value, key_name=entry.name,
-                              timeout=cfg.clipboard_clear_seconds)
+            copy_to_clipboard(value, key_name=entry.name, timeout=cfg.clipboard_clear_seconds)
             entry.access_count += 1
-            entry.last_accessed_at = datetime.now(timezone.utc)
+            entry.last_accessed_at = datetime.now(UTC)
             self.app.notify(  # type: ignore
                 f"📋 Copied '{entry.name}'. Clears in {cfg.clipboard_clear_seconds}s.",
                 severity="information",
             )
-        except Exception as ex:  # noqa: BLE001
+        except Exception as ex:
             self.app.notify(f"Error copying: {ex}", severity="error")  # type: ignore
 
     def reload(self) -> None:
-        self._refresh_table(
-            self.query_one("#search-input", Input).value
-        )
+        self._refresh_table(self.query_one("#search-input", Input).value)
 
 
 class HealthPanel(Container):
@@ -744,9 +755,9 @@ class HealthPanel(Container):
 
     def compose(self) -> ComposeResult:
         wh = analyze_wallet(self._payload)
-        grade_icon = {
-            "A": "✅", "B": "🟢", "C": "🟡", "D": "🟠", "F": "🔴"
-        }.get(wh.overall_grade, "🔵")
+        grade_icon = {"A": "✅", "B": "🟢", "C": "🟡", "D": "🟠", "F": "🔴"}.get(
+            wh.overall_grade, "🔵"
+        )
         grade_css = f"grade-{wh.overall_grade.lower()}"
         yield Static(
             f"{grade_icon}  Overall grade: [{grade_css}]{wh.overall_grade}[/]  "
@@ -788,29 +799,31 @@ class ExpiryPanel(Container):
 
     def compose(self) -> ComposeResult:
         entries = self._payload.entries
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         expired = [e for e in entries if e.expires_at and e.expires_at < now]
-        soon = [e for e in entries if e.expires_at and
-                timedelta(0) <= e.expires_at - now <= timedelta(days=30)]
+        soon = [
+            e
+            for e in entries
+            if e.expires_at and timedelta(0) <= e.expires_at - now <= timedelta(days=30)
+        ]
         ok = [e for e in entries if e.expires_at and e.expires_at - now > timedelta(days=30)]
         no_expiry = [e for e in entries if not e.expires_at]
 
         with ScrollableContainer():
             if expired:
-                yield Static(f"🔴 EXPIRED ({len(expired)})",
-                             classes="panel-title expiry-expired")
+                yield Static(f"🔴 EXPIRED ({len(expired)})", classes="panel-title expiry-expired")
                 yield DataTable(id="table-expired", cursor_type="row")
             if soon:
-                yield Static(f"⚠️ Expiring soon — within 30 days ({len(soon)})",
-                             classes="panel-title expiry-warning")
+                yield Static(
+                    f"⚠️ Expiring soon — within 30 days ({len(soon)})",
+                    classes="panel-title expiry-warning",
+                )
                 yield DataTable(id="table-soon", cursor_type="row")
             if ok:
-                yield Static(f"✅ Valid ({len(ok)})",
-                             classes="panel-title expiry-ok")
+                yield Static(f"✅ Valid ({len(ok)})", classes="panel-title expiry-ok")
                 yield DataTable(id="table-ok", cursor_type="row")
             if no_expiry:
-                yield Static(f"— No expiry set ({len(no_expiry)})",
-                             classes="panel-title")
+                yield Static(f"— No expiry set ({len(no_expiry)})", classes="panel-title")
                 yield DataTable(id="table-noexpiry", cursor_type="row")
 
         self._expired = expired
@@ -829,16 +842,15 @@ class ExpiryPanel(Container):
             try:
                 table = self.query_one(table_id, DataTable)
                 table.add_columns(*cols)
-                now = datetime.now(timezone.utc)
-                for e in sorted(entries, key=lambda x: x.expires_at or datetime.max.replace(tzinfo=timezone.utc)):
+                now = datetime.now(UTC)
+                for e in sorted(
+                    entries, key=lambda x: x.expires_at or datetime.max.replace(tzinfo=UTC)
+                ):
                     exp_str = e.expires_at.strftime("%Y-%m-%d") if e.expires_at else "—"
-                    days_left = (
-                        str((e.expires_at - now).days)
-                        if e.expires_at else "—"
-                    )
+                    days_left = str((e.expires_at - now).days) if e.expires_at else "—"
                     table.add_row(e.name, e.service or "—", exp_str, days_left)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:
+                _log.debug("Skipped TUI operation: %s", exc)
 
 
 class AuditPanel(Container):
@@ -850,8 +862,7 @@ class AuditPanel(Container):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="audit-search-bar"):
-            yield Input(placeholder="🔍  Filter by event name or key…",
-                        id="audit-filter")
+            yield Input(placeholder="🔍  Filter by event name or key…", id="audit-filter")
             yield Button("🔄 Refresh", variant="default", id="btn-audit-refresh")
         yield DataTable(id="audit-table", cursor_type="row")
         yield Static(
@@ -893,10 +904,13 @@ class AuditPanel(Container):
 class StatusPanel(Container):
     """Live session countdown + security configuration overview."""
 
-    CSS = _COMMON_CSS + """
+    CSS = (
+        _COMMON_CSS
+        + """
     StatusPanel { height: 100%; }
     #countdown-bar { margin-bottom: 1; }
     """
+    )
 
     _tick: reactive[int] = reactive(0)
 
@@ -940,40 +954,39 @@ class StatusPanel(Container):
         else:
             countdown_text = "🔒 Session is [bold red]LOCKED[/]"
 
-        try:
+        with contextlib.suppress(Exception):
             self.query_one("#countdown-display", Static).update(countdown_text)
-        except Exception:  # noqa: BLE001
-            pass
 
         # Session details
-        session_text = "\n".join([
-            f"  Unlocked at:    {info.get('unlocked_at') or '—'}",
-            f"  Last activity:  {info.get('last_activity') or '—'}",
-            f"  Failed attempts:{info.get('failed_attempts', 0)} / {info.get('max_failed_attempts', 5)}",
-        ])
-        try:
+        session_text = "\n".join(
+            [
+                f"  Unlocked at:    {info.get('unlocked_at') or '—'}",
+                f"  Last activity:  {info.get('last_activity') or '—'}",
+                f"  Failed attempts:{info.get('failed_attempts', 0)} / {info.get('max_failed_attempts', 5)}",
+            ]
+        )
+        with contextlib.suppress(Exception):
             self.query_one("#session-details", Static).update(session_text)
-        except Exception:  # noqa: BLE001
-            pass
 
         # Config
-        config_text = "\n".join([
-            f"  Wallet file:    {cfg.wallet_path}",
-            f"  Backup dir:     {cfg.backup_dir}",
-            f"  Audit log:      {cfg.audit_log_path}",
-            f"  Clipboard clear:{cfg.clipboard_clear_seconds}s",
-            f"  Integrity check:{'enabled' if cfg.enable_integrity_check else 'disabled'}",
-            f"  Max backups:    {cfg.max_backups}",
-        ])
-        try:
+        config_text = "\n".join(
+            [
+                f"  Wallet file:    {cfg.wallet_path}",
+                f"  Backup dir:     {cfg.backup_dir}",
+                f"  Audit log:      {cfg.audit_log_path}",
+                f"  Clipboard clear:{cfg.clipboard_clear_seconds}s",
+                f"  Integrity check:{'enabled' if cfg.enable_integrity_check else 'disabled'}",
+                f"  Max backups:    {cfg.max_backups}",
+            ]
+        )
+        with contextlib.suppress(Exception):
             self.query_one("#config-details", Static).update(config_text)
-        except Exception:  # noqa: BLE001
-            pass
 
 
 # ================================================================== #
 # Main App
 # ================================================================== #
+
 
 class VaultKeyApp(App):
     """Complete Textual TUI application for VaultKey."""
@@ -981,12 +994,15 @@ class VaultKeyApp(App):
     TITLE = "VaultKey 🔐"
     SUB_TITLE = "Ultra-Secure API Key Wallet"
 
-    CSS = _COMMON_CSS + """
+    CSS = (
+        _COMMON_CSS
+        + """
     TabbedContent { height: 1fr; }
     TabPane { height: 100%; padding: 0; }
     """
+    )
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[Binding]] = [
         Binding("q", "quit", "Quit"),
         Binding("ctrl+c", "quit", "Quit", show=False),
         Binding("l", "lock_wallet", "Lock"),
@@ -1010,9 +1026,7 @@ class VaultKeyApp(App):
         yield Header(show_clock=True)
         with TabbedContent():
             with TabPane("🗝️ Keys", id="tab-keys"):
-                yield KeysPanel(
-                    self._payload, self._master_key, id="keys-panel"
-                )
+                yield KeysPanel(self._payload, self._master_key, id="keys-panel")
             with TabPane("📊 Health", id="tab-health"):
                 yield HealthPanel(self._payload, id="health-panel")
             with TabPane("⏰ Expiry", id="tab-expiry"):
@@ -1035,23 +1049,19 @@ class VaultKeyApp(App):
         self.exit()
 
     def action_focus_search(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self.query_one("#search-input", Input).focus()
-        except Exception:  # noqa: BLE001
-            pass
 
     def action_refresh(self) -> None:
         try:
             self.query_one("#keys-panel", KeysPanel).reload()
             self.notify("🔄 Refreshed.", severity="information")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:
+            _log.debug("Skipped TUI operation: %s", exc)
 
     def action_copy_selected(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self.query_one("#keys-panel", KeysPanel).action_copy()
-        except Exception:  # noqa: BLE001
-            pass
 
     def action_show_info(self) -> None:
         try:
@@ -1060,20 +1070,18 @@ class VaultKeyApp(App):
                 self.push_screen(KeyDetailModal(entry, self._master_key))
             else:
                 self.notify("No entry selected.", severity="warning")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:
+            _log.debug("Skipped TUI operation: %s", exc)
 
     def action_generator(self) -> None:
         self.push_screen(GeneratorModal())
 
     def action_add_key(self) -> None:
-        def _handle(result: Optional[dict]) -> None:
+        def _handle(result: dict | None) -> None:
             if not result:
                 return
             try:
-                nonce, cipher = encrypt_entry_value(
-                    self._master_key, result["value"]
-                )
+                nonce, cipher = encrypt_entry_value(self._master_key, result["value"])
                 entry = APIKeyEntry(
                     name=result["name"],
                     service=result["service"],
@@ -1089,7 +1097,7 @@ class VaultKeyApp(App):
                 storage.save(self._payload.to_dict(), key)
                 self.query_one("#keys-panel", KeysPanel).reload()
                 self.notify(f"✅ Added '{result['name']}'", severity="information")
-            except Exception as ex:  # noqa: BLE001
+            except Exception as ex:
                 self.notify(f"Error: {ex}", severity="error")
 
         self.push_screen(AddKeyModal(), callback=_handle)
@@ -1097,13 +1105,13 @@ class VaultKeyApp(App):
     def action_edit_selected(self) -> None:
         try:
             entry = self.query_one("#keys-panel", KeysPanel).selected_entry()
-        except Exception:  # noqa: BLE001
+        except Exception:
             return
         if not entry:
             self.notify("No entry selected.", severity="warning")
             return
 
-        def _handle(result: Optional[dict]) -> None:
+        def _handle(result: dict | None) -> None:
             if not result:
                 return
             try:
@@ -1117,7 +1125,7 @@ class VaultKeyApp(App):
                 storage.save(self._payload.to_dict(), key)
                 self.query_one("#keys-panel", KeysPanel).reload()
                 self.notify(f"✅ Updated '{entry.name}'", severity="information")
-            except Exception as ex:  # noqa: BLE001
+            except Exception as ex:
                 self.notify(f"Error: {ex}", severity="error")
 
         self.push_screen(EditKeyModal(entry), callback=_handle)
@@ -1125,7 +1133,7 @@ class VaultKeyApp(App):
     def action_delete_selected(self) -> None:
         try:
             entry = self.query_one("#keys-panel", KeysPanel).selected_entry()
-        except Exception:  # noqa: BLE001
+        except Exception:
             return
         if not entry:
             self.notify("No entry selected.", severity="warning")
@@ -1140,7 +1148,7 @@ class VaultKeyApp(App):
                 storage.save(self._payload.to_dict(), key)
                 self.query_one("#keys-panel", KeysPanel).reload()
                 self.notify(f"🗑️ Deleted '{entry.name}'", severity="warning")
-            except Exception as ex:  # noqa: BLE001
+            except Exception as ex:
                 self.notify(f"Error: {ex}", severity="error")
 
         self.push_screen(ConfirmDeleteModal(entry.name), callback=_handle)
@@ -1149,6 +1157,7 @@ class VaultKeyApp(App):
 # ================================================================== #
 # Entry Point
 # ================================================================== #
+
 
 def run_tui() -> None:
     """Entry point called by `wallet tui` CLI command."""
@@ -1161,6 +1170,7 @@ def run_tui() -> None:
         data = storage.load(master_key)
         payload = WalletPayload.from_dict(data)
     except WalletLockedException:
+
         class _BootApp(App):
             def on_mount(self) -> None:
                 self.push_screen(UnlockScreen())
@@ -1172,7 +1182,7 @@ def run_tui() -> None:
                         data = storage.load(key)
                         payload = WalletPayload.from_dict(data)
                         self.exit(result=(key, payload))
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         self.exit(result=None)
 
         boot = _BootApp()

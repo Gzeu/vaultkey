@@ -22,11 +22,9 @@ Design decisions:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-
 from wallet.core.crypto import (
     SecureMemory,
     decrypt_aes_gcm,
@@ -38,12 +36,13 @@ MAX_BODY_BYTES = 65_536  # 64 KB
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ------------------------------------------------------------------ #
 # Model
 # ------------------------------------------------------------------ #
+
 
 class SecureNote(BaseModel):
     """
@@ -59,6 +58,7 @@ class SecureNote(BaseModel):
         created_at:   Creation timestamp (UTC).
         updated_at:   Last modification timestamp (UTC).
     """
+
     model_config = ConfigDict(strict=False)
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -97,6 +97,7 @@ class SecureNote(BaseModel):
 # Validation
 # ------------------------------------------------------------------ #
 
+
 def validate_note_body(body: str) -> str:
     """
     Validate a note body string.
@@ -122,6 +123,7 @@ def validate_note_body(body: str) -> str:
 # ------------------------------------------------------------------ #
 # Encrypt / Decrypt
 # ------------------------------------------------------------------ #
+
 
 def encrypt_note_body(
     master_key: bytes,
@@ -174,6 +176,7 @@ def decrypt_note_body(
 # High-level CRUD API
 # ------------------------------------------------------------------ #
 
+
 def create_note(
     master_key: bytes,
     title: str,
@@ -206,7 +209,9 @@ def create_note(
         title=title.strip(),
         body_nonce_hex=nonce_hex,
         body_cipher_hex=cipher_hex,
-        tags=tags,
+        tags=[t.strip().lower() for t in tags.split(",") if t.strip()]
+        if isinstance(tags, str)
+        else tags,
         pinned=pinned,
     )
 
@@ -247,14 +252,13 @@ def retrieve_note_body(
     Raises:
         cryptography.exceptions.InvalidTag: Decryption/auth failure.
     """
-    return decrypt_note_body(
-        master_key, note.id, note.body_nonce_hex, note.body_cipher_hex
-    )
+    return decrypt_note_body(master_key, note.id, note.body_nonce_hex, note.body_cipher_hex)
 
 
 # ------------------------------------------------------------------ #
 # Notes collection helpers (for use on WalletPayload.notes dict)
 # ------------------------------------------------------------------ #
+
 
 def list_notes(
     notes: dict[str, SecureNote],
@@ -283,21 +287,14 @@ def list_notes(
 
     if query:
         q = query.lower()
-        results = [
-            n for n in results
-            if q in n.title.lower() or any(q in t for t in n.tags)
-        ]
+        results = [n for n in results if q in n.title.lower() or any(q in t for t in n.tags)]
 
     if pinned_first:
         results.sort(key=lambda n: (not n.pinned, n.updated_at), reverse=False)
         # Secondary sort: by updated_at desc within each pin group
-        pinned = sorted(
-            [n for n in results if n.pinned],
-            key=lambda n: n.updated_at, reverse=True
-        )
+        pinned = sorted([n for n in results if n.pinned], key=lambda n: n.updated_at, reverse=True)
         unpinned = sorted(
-            [n for n in results if not n.pinned],
-            key=lambda n: n.updated_at, reverse=True
+            [n for n in results if not n.pinned], key=lambda n: n.updated_at, reverse=True
         )
         results = pinned + unpinned
     else:

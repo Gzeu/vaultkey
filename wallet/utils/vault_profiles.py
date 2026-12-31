@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Optional
+from typing import Any, cast
 
 _DEFAULT_REGISTRY = Path.home() / ".vaultkey" / "profiles.json"
 _DEFAULT_PROFILE = "default"
@@ -42,7 +42,9 @@ class ProfileRegistry:
         if not self.registry_path.exists():
             return {"active": _DEFAULT_PROFILE, "profiles": {}}
         try:
-            return json.loads(self.registry_path.read_text(encoding="utf-8"))
+            return cast(
+                "dict[str, Any]", json.loads(self.registry_path.read_text(encoding="utf-8"))
+            )
         except (json.JSONDecodeError, OSError):
             return {"active": _DEFAULT_PROFILE, "profiles": {}}
 
@@ -60,14 +62,14 @@ class ProfileRegistry:
     @property
     def active(self) -> str:
         """Name of the currently active profile."""
-        return self._data.get("active", _DEFAULT_PROFILE)
+        return str(self._data.get("active", _DEFAULT_PROFILE))
 
     @property
     def profiles(self) -> dict[str, str]:
         """Mapping of profile_name → wallet_path."""
-        return self._data.get("profiles", {})
+        return cast("dict[str, str]", self._data.get("profiles", {}))
 
-    def active_path(self) -> Optional[Path]:
+    def active_path(self) -> Path | None:
         """Return the wallet Path for the active profile, or None if unset."""
         raw = self.profiles.get(self.active)
         return Path(raw) if raw else None
@@ -86,9 +88,7 @@ class ProfileRegistry:
         """
         _validate_name(name)
         if name in self.profiles and not overwrite:
-            raise ValueError(
-                f"Profile '{name}' already exists. Use overwrite=True to replace."
-            )
+            raise ValueError(f"Profile '{name}' already exists. Use overwrite=True to replace.")
         self._data.setdefault("profiles", {})[name] = str(path.expanduser().resolve())
         self._save()
 
@@ -117,9 +117,7 @@ class ProfileRegistry:
         if name not in self.profiles:
             raise KeyError(f"Profile '{name}' not found.")
         if name == self.active:
-            raise ValueError(
-                "Cannot remove the active profile. Switch to another profile first."
-            )
+            raise ValueError("Cannot remove the active profile. Switch to another profile first.")
         del self._data["profiles"][name]
         self._save()
 
@@ -140,6 +138,7 @@ class ProfileRegistry:
 
 def _validate_name(name: str) -> None:
     import re
+
     if not re.match(r"^[a-zA-Z0-9_-]{1,32}$", name):
         raise ValueError(
             "Profile name must be 1-32 characters: letters, digits, hyphens, underscores."

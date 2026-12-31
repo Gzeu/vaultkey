@@ -15,11 +15,9 @@ Wave 10: note, mvx, gen-password, gen-passphrase, import-external,
 Wave 11: bugfix check_expiry kwarg (warn_days)
 """
 
-import json
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 import typer
 from rich import box
@@ -28,7 +26,6 @@ from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 from rich.text import Text  # noqa: F401 (kept for downstream importers)
-
 from wallet.core.crypto import decrypt_entry_value, encrypt_entry_value
 from wallet.core.kdf import (
     KDFParams,
@@ -70,6 +67,8 @@ webhook_app = typer.Typer(help="Manage webhook notifications.")
 app.add_typer(webhook_app, name="webhook")
 
 console = Console()
+
+
 class _LazyWalletConfig:
     """Resolve WalletConfig on access instead of freezing it at import time.
 
@@ -90,8 +89,11 @@ class _LazyWalletStorage:
 
 
 cfg = _LazyWalletConfig()
+
+
 class _LazySession:
     """Resolve SessionManager() singleton on access (respects runtime/fixture resets)."""
+
     def __getattr__(self, name):
         return getattr(SessionManager(), name)
 
@@ -104,15 +106,16 @@ storage = _LazyWalletStorage()
 # Internal helpers
 # ------------------------------------------------------------------ #
 
+
 def _require_unlocked() -> bytes:
     try:
         return session.get_key()
     except WalletLockedException as e:
         console.print(f"[red]❌ {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     except TooManyAttemptsException as e:
         console.print(f"[red]🔒 {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 def _load_payload(key: bytes) -> WalletPayload:
@@ -121,10 +124,10 @@ def _load_payload(key: bytes) -> WalletPayload:
         return WalletPayload.from_dict(data)
     except ValueError as e:
         console.print(f"[red]❌ {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     except WalletCorruptError as e:
         console.print(f"[red]❌ Wallet corrupted: {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
 
 def _save_payload(payload: WalletPayload, key: bytes, params: KDFParams) -> None:
@@ -132,23 +135,27 @@ def _save_payload(payload: WalletPayload, key: bytes, params: KDFParams) -> None
 
 
 def _status_color(label: str) -> str:
-    return {"active": "green", "expiring": "yellow",
-            "expired": "red", "revoked": "dim"}.get(label, "white")
+    return {"active": "green", "expiring": "yellow", "expired": "red", "revoked": "dim"}.get(
+        label, "white"
+    )
 
 
 def _grade_color(grade: str) -> str:
-    return {"A": "bright_green", "B": "green", "C": "yellow",
-            "D": "orange1", "F": "red"}.get(grade, "white")
+    return {"A": "bright_green", "B": "green", "C": "yellow", "D": "orange1", "F": "red"}.get(
+        grade, "white"
+    )
 
 
 def _urgency_color(urgency: str) -> str:
-    return {"expired": "red", "critical": "orange1",
-            "warning": "yellow", "info": "cyan"}.get(urgency, "white")
+    return {"expired": "red", "critical": "orange1", "warning": "yellow", "info": "cyan"}.get(
+        urgency, "white"
+    )
 
 
 def _run_expiry_check_silent(payload: WalletPayload) -> None:
     """Auto-check run at unlock — prints warnings only if entries are near expiry."""
     from wallet.utils.expiry_checker import check_expiry
+
     report = check_expiry(payload, warn_days=7)  # fix: was days=7
     warnings = report.warning + report.expired
     if not warnings:
@@ -163,18 +170,20 @@ def _run_expiry_check_silent(payload: WalletPayload) -> None:
 # Commands — Wallet Lifecycle
 # ------------------------------------------------------------------ #
 
+
 @app.command()
 def init() -> None:
     """Initialize a new wallet. Sets master password and creates wallet.enc."""
-    if storage.exists():
-        if not Confirm.ask("[yellow]Wallet already exists. Overwrite?[/yellow]"):
-            raise typer.Exit(0)
+    if storage.exists() and not Confirm.ask("[yellow]Wallet already exists. Overwrite?[/yellow]"):
+        raise typer.Exit(0)
 
-    console.print(Panel(
-        "[bold cyan]VaultKey — New Wallet Setup[/bold cyan]\n"
-        "[dim]Your keys never leave this machine.[/dim]",
-        expand=False,
-    ))
+    console.print(
+        Panel(
+            "[bold cyan]VaultKey — New Wallet Setup[/bold cyan]\n"
+            "[dim]Your keys never leave this machine.[/dim]",
+            expand=False,
+        )
+    )
     password = typer.prompt("Master password", hide_input=True)
     confirm = typer.prompt("Confirm master password", hide_input=True)
     if password != confirm:
@@ -214,7 +223,7 @@ def unlock() -> None:
     except ValueError:
         session.record_failed_attempt()
         console.print("[red]❌ Wrong password.[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     if not verify_master_password(password, payload.master_hash):
         session.record_failed_attempt()
@@ -253,7 +262,8 @@ def status() -> None:
         secs = info.get("seconds_until_lock")
         timeout_str = (
             f"{info['timeout_minutes']} min ({secs}s remaining)"
-            if secs is not None else f"{info['timeout_minutes']} min"
+            if secs is not None
+            else f"{info['timeout_minutes']} min"
         )
         lines = [
             "[green]✓ Unlocked[/green]",
@@ -275,13 +285,14 @@ def status() -> None:
 # Commands — Key CRUD
 # ------------------------------------------------------------------ #
 
+
 @app.command()
 def add(
-    name: Optional[str] = typer.Option(None, "--name", "-n"),
-    service: Optional[str] = typer.Option(None, "--service", "-s"),
-    tags: Optional[str] = typer.Option(None, "--tags", "-t", help="Comma-separated"),
-    description: Optional[str] = typer.Option(None, "--description", "-d"),
-    expires: Optional[str] = typer.Option(None, "--expires", "-e", help="YYYY-MM-DD"),
+    name: str | None = typer.Option(None, "--name", "-n"),
+    service: str | None = typer.Option(None, "--service", "-s"),
+    tags: str | None = typer.Option(None, "--tags", "-t", help="Comma-separated"),
+    description: str | None = typer.Option(None, "--description", "-d"),
+    expires: str | None = typer.Option(None, "--expires", "-e", help="YYYY-MM-DD"),
 ) -> None:
     """Add a new API key to the wallet."""
     key = _require_unlocked()
@@ -301,9 +312,14 @@ def add(
     nonce, cipher = encrypt_entry_value(key, entry_id, raw_value)
 
     entry = APIKeyEntry(
-        id=entry_id, name=name, service=service,
-        nonce_hex=nonce.hex(), cipher_hex=cipher.hex(), prefix=prefix,
-        description=description, tags=tags or "",
+        id=entry_id,
+        name=name,
+        service=service,
+        nonce_hex=nonce.hex(),
+        cipher_hex=cipher.hex(),
+        prefix=prefix,
+        description=description,
+        tags=tags or "",
         expires_at=parse_expiry_date(expires or ""),
     )
     payload.add_entry(entry)
@@ -314,9 +330,9 @@ def add(
 
 @app.command(name="list")
 def list_keys(
-    query: Optional[str] = typer.Argument(None),
-    tag: Optional[str] = typer.Option(None, "--tag"),
-    service: Optional[str] = typer.Option(None, "--service"),
+    query: str | None = typer.Argument(None),
+    tag: str | None = typer.Option(None, "--tag"),
+    service: str | None = typer.Option(None, "--service"),
     expired: bool = typer.Option(False, "--expired"),
     sort: str = typer.Option("name", "--sort", help="name|service|added|expires"),
 ) -> None:
@@ -331,7 +347,7 @@ def list_keys(
         "name": lambda e: e.name.lower(),
         "service": lambda e: e.service.lower(),
         "added": lambda e: e.created_at,
-        "expires": lambda e: (e.expires_at or datetime.max.replace(tzinfo=timezone.utc)),
+        "expires": lambda e: e.expires_at or datetime.max.replace(tzinfo=UTC),
     }
     results.sort(key=sort_map.get(sort, sort_map["name"]))
 
@@ -346,10 +362,13 @@ def list_keys(
     for e in results:
         c = _status_color(e.status_label)
         table.add_row(
-            e.name, e.service, ", ".join(e.tags),
+            e.name,
+            e.service,
+            ", ".join(e.tags),
             e.created_at.strftime("%Y-%m-%d"),
             e.expires_at.strftime("%Y-%m-%d") if e.expires_at else "—",
-            f"[{c}]{e.status_label}[/{c}]", str(e.access_count),
+            f"[{c}]{e.status_label}[/{c}]",
+            str(e.access_count),
         )
     console.print(table)
     console.print(f"[dim]{len(results)} key(s)[/dim]")
@@ -372,11 +391,13 @@ def get(
         raise typer.Exit(1)
 
     value = decrypt_entry_value(
-        key, entry.id,
-        bytes.fromhex(entry.nonce_hex), bytes.fromhex(entry.cipher_hex),
+        key,
+        entry.id,
+        bytes.fromhex(entry.nonce_hex),
+        bytes.fromhex(entry.cipher_hex),
     )
     entry.access_count += 1
-    entry.last_accessed_at = datetime.now(timezone.utc)
+    entry.last_accessed_at = datetime.now(UTC)
     _save_payload(payload, key, params)
     audit_log("GET", key_name=entry.name, status="OK")
 
@@ -435,13 +456,15 @@ def rename(
         payload.rename_entry(name, new_name_validated)
     except KeyError:
         console.print(f"[red]❌ Key '{name}' not found.[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
     except ValueError as e:
         console.print(f"[red]❌ {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     _save_payload(payload, key, params)
     audit_log("RENAME", key_name=new_name_validated, status="OK", extra=f"from={name}")
-    console.print(f"[green]✓ Renamed:[/green] [bold]{name}[/bold] → [bold]{new_name_validated}[/bold]")
+    console.print(
+        f"[green]✓ Renamed:[/green] [bold]{name}[/bold] → [bold]{new_name_validated}[/bold]"
+    )
 
 
 @app.command()
@@ -454,6 +477,7 @@ def info(name: str = typer.Argument(...)) -> None:
         console.print(f"[red]❌ Key '{name}' not found.[/red]")
         raise typer.Exit(1)
     from wallet.core.health import analyze_entry
+
     eh = analyze_entry(entry)
     c = _status_color(entry.status_label)
     gc = _grade_color(eh.grade)
@@ -492,7 +516,7 @@ def rotate(name: str = typer.Argument(...)) -> None:
     nonce, cipher = encrypt_entry_value(key, entry.id, new_value)
     entry.nonce_hex = nonce.hex()
     entry.cipher_hex = cipher.hex()
-    entry.updated_at = datetime.now(timezone.utc)
+    entry.updated_at = datetime.now(UTC)
     _save_payload(payload, key, params)
     audit_log("ROTATE", key_name=entry.name, status="OK")
     console.print(f"[green]✓ Rotated: {entry.name}[/green]")
@@ -500,7 +524,7 @@ def rotate(name: str = typer.Argument(...)) -> None:
 
 @app.command(name="rotate-all")
 def rotate_all(
-    tag: Optional[str] = typer.Option(None, "--tag", "-t", help="Scope to keys matching this tag"),
+    tag: str | None = typer.Option(None, "--tag", "-t", help="Scope to keys matching this tag"),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview without writing"),
 ) -> None:
     """Rotate multiple keys in one pass. Press Enter to skip a key.
@@ -514,6 +538,7 @@ def rotate_all(
     payload = _load_payload(key)
     params = storage.read_kdf_params()
     from wallet.core.rotate import rotate_all as _rotate_all
+
     result = _rotate_all(payload, key, tag_filter=tag, dry_run=dry_run)
     if dry_run:
         console.print(f"[yellow]Dry run: {result.would_rotate} key(s) would be rotated.[/yellow]")
@@ -529,7 +554,7 @@ def rotate_all(
 @app.command()
 def duplicate(
     name: str = typer.Argument(...),
-    new_name: Optional[str] = typer.Option(None, "--as", "-n"),
+    new_name: str | None = typer.Option(None, "--as", "-n"),
 ) -> None:
     """Clone an entry under a new UUID and fresh nonce."""
     key = _require_unlocked()
@@ -547,30 +572,40 @@ def duplicate(
         console.print(f"[red]❌ An entry named '{new_name}' already exists.[/red]")
         raise typer.Exit(1)
     raw_value = decrypt_entry_value(
-        key, source.id,
-        bytes.fromhex(source.nonce_hex), bytes.fromhex(source.cipher_hex),
+        key,
+        source.id,
+        bytes.fromhex(source.nonce_hex),
+        bytes.fromhex(source.cipher_hex),
     )
     new_id = str(uuid.uuid4())
     new_nonce, new_cipher = encrypt_entry_value(key, new_id, raw_value)
     clone = APIKeyEntry(
-        id=new_id, name=new_name, service=source.service,
-        nonce_hex=new_nonce.hex(), cipher_hex=new_cipher.hex(),
-        prefix=source.prefix, description=source.description,
+        id=new_id,
+        name=new_name,
+        service=source.service,
+        nonce_hex=new_nonce.hex(),
+        cipher_hex=new_cipher.hex(),
+        prefix=source.prefix,
+        description=source.description,
         tags=",".join(source.tags) if source.tags else "",
-        expires_at=source.expires_at, created_at=datetime.now(timezone.utc),
-        is_active=source.is_active, rotation_reminder_days=source.rotation_reminder_days,
+        expires_at=source.expires_at,
+        created_at=datetime.now(UTC),
+        is_active=source.is_active,
+        rotation_reminder_days=source.rotation_reminder_days,
     )
     payload.add_entry(clone)
     _save_payload(payload, key, params)
     audit_log("DUPLICATE", key_name=new_name, status="OK", extra=f"source={source.name}")
-    console.print(f"[green]✓ Duplicated:[/green] [bold]{source.name}[/bold] → [bold]{new_name}[/bold]")
+    console.print(
+        f"[green]✓ Duplicated:[/green] [bold]{source.name}[/bold] → [bold]{new_name}[/bold]"
+    )
 
 
 @app.command()
 def tag(
     name: str = typer.Argument(...),
-    add_tags: Optional[str] = typer.Option(None, "--add"),
-    remove_tags: Optional[str] = typer.Option(None, "--remove"),
+    add_tags: str | None = typer.Option(None, "--add"),
+    remove_tags: str | None = typer.Option(None, "--remove"),
 ) -> None:
     """Add or remove tags from an entry (no re-encryption needed)."""
     key = _require_unlocked()
@@ -586,7 +621,7 @@ def tag(
     if remove_tags:
         rm = {t.strip().lower() for t in remove_tags.split(",")}
         entry.tags = [t for t in entry.tags if t not in rm]
-    entry.updated_at = datetime.now(timezone.utc)
+    entry.updated_at = datetime.now(UTC)
     _save_payload(payload, key, params)
     console.print(f"[green]✓ Tags updated: {', '.join(entry.tags) or '(none)'}[/green]")
 
@@ -615,6 +650,7 @@ def search(query: str = typer.Argument(...)) -> None:
 # Commands — Expiry & Bulk Import
 # ------------------------------------------------------------------ #
 
+
 @app.command(name="expiry-check")
 def expiry_check(
     days: int = typer.Option(7, "--days", "-d"),
@@ -624,6 +660,7 @@ def expiry_check(
     key = _require_unlocked()
     payload = _load_payload(key)
     from wallet.utils.expiry_checker import check_expiry
+
     report = check_expiry(payload, warn_days=days)  # fix: was days=days
     warnings = report.warning + (report.expired if all_entries else [])
     if not warnings:
@@ -635,7 +672,7 @@ def expiry_check(
     table.add_column("Expires", justify="center")
     table.add_column("Days left", justify="right")
     table.add_column("Urgency", justify="center")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     for entry in warnings:
         is_exp = entry.expires_at is not None and entry.expires_at <= now
         days_left = (entry.expires_at - now).days if entry.expires_at and not is_exp else 0
@@ -643,9 +680,11 @@ def expiry_check(
         uc = _urgency_color(urgency)
         days_str = "EXPIRED" if is_exp else str(days_left)
         table.add_row(
-            entry.name, entry.service,
+            entry.name,
+            entry.service,
             entry.expires_at.strftime("%Y-%m-%d") if entry.expires_at else "—",
-            f"[{uc}]{days_str}[/{uc}]", f"[{uc}]{urgency}[/{uc}]",
+            f"[{uc}]{days_str}[/{uc}]",
+            f"[{uc}]{urgency}[/{uc}]",
         )
     console.print(table)
     console.print(f"[dim]{len(warnings)} key(s) found[/dim]")
@@ -653,8 +692,9 @@ def expiry_check(
 
 @app.command(name="watch-expiry")
 def watch_expiry(
-    interval: int = typer.Option(3600, "--interval", "-i",
-                                  help="Poll interval in seconds (default: 3600)"),
+    interval: int = typer.Option(
+        3600, "--interval", "-i", help="Poll interval in seconds (default: 3600)"
+    ),
 ) -> None:
     """Run a persistent background daemon that polls for expiring keys.
 
@@ -667,6 +707,7 @@ def watch_expiry(
     key = _require_unlocked()
     payload = _load_payload(key)
     from wallet.utils.expiry_checker import WatchExpiry
+
     console.print(f"[dim]Watching for expiry every {interval}s. Press Ctrl+C to stop.[/dim]")
     daemon = WatchExpiry(payload, interval=interval)
     daemon.run()  # blocks; respects KeyboardInterrupt
@@ -690,11 +731,12 @@ def bulk_import(
         console.print("[red]❌ Invalid strategy. Use: skip | overwrite | rename[/red]")
         raise typer.Exit(1)
     from wallet.utils.bulk_import import apply_bulk_import, parse_file
+
     try:
         raw_entries = parse_file(src)
     except ValueError as e:
         console.print(f"[red]❌ Parse error: {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     console.print(f"[dim]Parsed {len(raw_entries)} entries from {src.name}[/dim]")
     if dry_run:
         table = Table(box=box.SIMPLE, header_style="bold cyan")
@@ -712,9 +754,12 @@ def bulk_import(
         for err in result.errors:
             console.print(f"[yellow]⚠ {err}[/yellow]")
     _save_payload(payload, key, params)
-    audit_log("BULK_IMPORT", status="OK",
-              extra=f"file={src.name},added={result.added},overwritten={result.overwritten},"
-                    f"renamed={result.renamed},skipped={result.skipped}")
+    audit_log(
+        "BULK_IMPORT",
+        status="OK",
+        extra=f"file={src.name},added={result.added},overwritten={result.overwritten},"
+        f"renamed={result.renamed},skipped={result.skipped}",
+    )
     lines = [
         f"Added:       [green]{result.added}[/green]",
         f"Overwritten: [cyan]{result.overwritten}[/cyan]",
@@ -730,10 +775,11 @@ def bulk_import(
 # Commands — Shell Completion (Wave 8)
 # ------------------------------------------------------------------ #
 
+
 @app.command(name="completion")
 def completion(
     install: bool = typer.Option(False, "--install", help="Install completions for detected shell"),
-    shell: Optional[str] = typer.Option(None, "--shell", help="bash | zsh | fish"),
+    shell: str | None = typer.Option(None, "--shell", help="bash | zsh | fish"),
     show: bool = typer.Option(False, "--show", help="Print completion script to stdout"),
 ) -> None:
     """Manage shell tab-completions for wallet commands and key names.
@@ -743,7 +789,8 @@ def completion(
         wallet completion --install --shell zsh
         wallet completion --show
     """
-    from wallet.utils.shell_completion import install_completion, get_completion_script
+    from wallet.utils.shell_completion import get_completion_script, install_completion
+
     if show:
         script = get_completion_script(shell=shell)  # nosec B604 -- shell is a shell-name option, not shell=True
         print(script)
@@ -760,6 +807,7 @@ def completion(
 # Commands — Security & Maintenance
 # ------------------------------------------------------------------ #
 
+
 @app.command()
 def health(
     all_entries: bool = typer.Option(False, "--all", "-a"),
@@ -768,15 +816,19 @@ def health(
     key = _require_unlocked()
     payload = _load_payload(key)
     from wallet.core.health import analyze_wallet
+
     wh = analyze_wallet(payload)
     gc = _grade_color(wh.overall_grade)
-    console.print(Panel(
-        f"Overall grade: [{gc}][bold]{wh.overall_grade}[/bold][/{gc}]  "
-        f"Score: [{gc}]{wh.overall_score}/100[/{gc}]\n"
-        f"Healthy: [green]{wh.healthy}[/green]  Warning: [yellow]{wh.warning}[/yellow]  "
-        f"Critical: [red]{wh.critical}[/red]  Total: {wh.total}",
-        title="📊 Health Report", expand=False,
-    ))
+    console.print(
+        Panel(
+            f"Overall grade: [{gc}][bold]{wh.overall_grade}[/bold][/{gc}]  "
+            f"Score: [{gc}]{wh.overall_score}/100[/{gc}]\n"
+            f"Healthy: [green]{wh.healthy}[/green]  Warning: [yellow]{wh.warning}[/yellow]  "
+            f"Critical: [red]{wh.critical}[/red]  Total: {wh.total}",
+            title="📊 Health Report",
+            expand=False,
+        )
+    )
     table = Table(box=box.ROUNDED, header_style="bold")
     table.add_column("Name")
     table.add_column("Score", justify="right")
@@ -788,8 +840,11 @@ def health(
             continue
         gc2 = _grade_color(eh.grade)
         table.add_row(
-            eh.name, str(eh.score), f"[{gc2}]{eh.grade}[/{gc2}]",
-            "\n".join(eh.issues) or "—", "\n".join(eh.recommendations[:1]) or "—",
+            eh.name,
+            str(eh.score),
+            f"[{gc2}]{eh.grade}[/{gc2}]",
+            "\n".join(eh.issues) or "—",
+            "\n".join(eh.recommendations[:1]) or "—",
         )
     if table.row_count:
         console.print(table)
@@ -800,7 +855,7 @@ def health(
 @app.command()
 def audit(
     last: int = typer.Option(50, "--last", "-n"),
-    event: Optional[str] = typer.Option(None, "--event", "-e"),
+    event: str | None = typer.Option(None, "--event", "-e"),
     failed: bool = typer.Option(False, "--failed"),
 ) -> None:
     """View structured audit log with optional filtering."""
@@ -824,8 +879,12 @@ def audit(
         sc = "green" if status == "OK" else "red"
         ts = ev.get("ts", "")[:19].replace("T", " ")
         table.add_row(
-            ts, ev.get("event", ""), f"[{sc}]{status}[/{sc}]",
-            ev.get("key_name", "") or "—", ev.get("user", ""), ev.get("extra", "") or "—",
+            ts,
+            ev.get("event", ""),
+            f"[{sc}]{status}[/{sc}]",
+            ev.get("key_name", "") or "—",
+            ev.get("user", ""),
+            ev.get("extra", "") or "—",
         )
     console.print(table)
     console.print(f"[dim]{len(events)} event(s)[/dim]")
@@ -840,6 +899,7 @@ def verify() -> None:
     key = _require_unlocked()
     payload = _load_payload(key)
     from wallet.core.integrity import verify_integrity
+
     with console.status("[cyan]Verifying integrity…[/cyan]"):
         report = verify_integrity(key, payload, strict=False)
     if report.ok:
@@ -848,17 +908,23 @@ def verify() -> None:
             if report.hmac_valid
             else "[yellow]No HMAC manifest (pre-v1.1 wallet)[/yellow]"
         )
-        console.print(Panel(
-            f"[green]✓ Integrity OK[/green]\nEntries checked: {report.entries_checked}\n{manifest_note}",
-            title="🔍 Integrity Check", expand=False,
-        ))
+        console.print(
+            Panel(
+                f"[green]✓ Integrity OK[/green]\nEntries checked: {report.entries_checked}\n{manifest_note}",
+                title="🔍 Integrity Check",
+                expand=False,
+            )
+        )
         audit_log("VERIFY", status="OK", extra=f"entries={report.entries_checked}")
     else:
-        console.print(Panel(
-            f"[red]❌ INTEGRITY FAILURE[/red]\n"
-            + "\n".join(f"  ⚠ {e}" for e in report.structural_errors),
-            title="🔍 Integrity Check", expand=False,
-        ))
+        console.print(
+            Panel(
+                "[red]❌ INTEGRITY FAILURE[/red]\n"
+                + "\n".join(f"  ⚠ {e}" for e in report.structural_errors),
+                title="🔍 Integrity Check",
+                expand=False,
+            )
+        )
         audit_log("VERIFY", status="FAIL", extra=f"errors={len(report.structural_errors)}")
         raise typer.Exit(2)
 
@@ -886,8 +952,10 @@ def change_password() -> None:
         payload.master_hash = hash_master_password(new_pass)
         for entry in payload.keys.values():
             old_value = decrypt_entry_value(
-                key, entry.id,
-                bytes.fromhex(entry.nonce_hex), bytes.fromhex(entry.cipher_hex),
+                key,
+                entry.id,
+                bytes.fromhex(entry.nonce_hex),
+                bytes.fromhex(entry.cipher_hex),
             )
             nonce, cipher = encrypt_entry_value(new_key, entry.id, old_value)
             entry.nonce_hex = nonce.hex()
@@ -903,13 +971,17 @@ def wipe(
     delete_audit: bool = typer.Option(False, "--delete-audit"),
 ) -> None:
     """[red bold]EMERGENCY: Securely destroy the wallet and all backups.[/red bold]"""
-    console.print(Panel(
-        "[red bold]⚠⚠⚠  PANIC WIPE  ⚠⚠⚠[/red bold]\n"
-        "This will PERMANENTLY destroy:\n  • wallet.enc\n  • All backup files\n"
-        + ("  • audit.log\n" if delete_audit else "")
-        + "[dim]On SSDs, overwrite is best-effort.[/dim]",
-        title="☠️  Secure Wipe", border_style="red", expand=False,
-    ))
+    console.print(
+        Panel(
+            "[red bold]⚠⚠⚠  PANIC WIPE  ⚠⚠⚠[/red bold]\n"
+            "This will PERMANENTLY destroy:\n  • wallet.enc\n  • All backup files\n"
+            + ("  • audit.log\n" if delete_audit else "")
+            + "[dim]On SSDs, overwrite is best-effort.[/dim]",
+            title="☠️  Secure Wipe",
+            border_style="red",
+            expand=False,
+        )
+    )
     if Prompt.ask("Type [bold]WIPE[/bold] to confirm") != "WIPE":
         console.print("[green]Cancelled.[/green]")
         raise typer.Exit(0)
@@ -917,10 +989,14 @@ def wipe(
         console.print("[green]Cancelled.[/green]")
         raise typer.Exit(0)
     from wallet.core.wipe import panic_wipe
+
     audit_log("PANIC_WIPE", status="OK")
     summary = panic_wipe(
-        cfg.wallet_path, cfg.backup_dir,
-        session=session, delete_audit_log=delete_audit, audit_log_path=cfg.audit_log_path,
+        cfg.wallet_path,
+        cfg.backup_dir,
+        session=session,
+        delete_audit_log=delete_audit,
+        audit_log_path=cfg.audit_log_path,
     )
     lines = [
         f"Session wiped: [green]{'yes' if summary['session_wiped'] else 'no'}[/green]",
@@ -928,13 +1004,16 @@ def wipe(
         f"Backups:       [green]{summary['backups_deleted']} file(s) deleted[/green]",
     ]
     if delete_audit:
-        lines.append(f"audit.log:     [green]{'deleted' if summary['audit_deleted'] else 'not found'}[/green]")
+        lines.append(
+            f"audit.log:     [green]{'deleted' if summary['audit_deleted'] else 'not found'}[/green]"
+        )
     console.print(Panel("\n".join(lines), title="Wipe Complete", expand=False))
 
 
 # ------------------------------------------------------------------ #
 # Commands — Import / Export
 # ------------------------------------------------------------------ #
+
 
 @app.command(name="export")
 def export_wallet(output: str = typer.Option("backup.enc", "--output", "-o")) -> None:
@@ -1001,10 +1080,12 @@ def import_wallet(
 # Commands — Vault Profiles (Wave 9)
 # ------------------------------------------------------------------ #
 
+
 @profile_app.command(name="list")
 def profile_list() -> None:
     """List all available vault profiles."""
     from wallet.utils.vault_profiles import VaultProfiles
+
     vp = VaultProfiles(cfg)
     profiles = vp.list_profiles()
     active = vp.current_profile()
@@ -1025,6 +1106,7 @@ def profile_list() -> None:
 def profile_create(name: str = typer.Argument(..., help="Profile name")) -> None:
     """Create a new isolated vault profile."""
     from wallet.utils.vault_profiles import VaultProfiles
+
     vp = VaultProfiles(cfg)
     path = vp.create_profile(name)
     console.print(f"[green]✓ Profile '{name}' created.[/green] [dim]{path}[/dim]")
@@ -1034,6 +1116,7 @@ def profile_create(name: str = typer.Argument(..., help="Profile name")) -> None
 def profile_use(name: str = typer.Argument(..., help="Profile to activate")) -> None:
     """Switch the active vault profile."""
     from wallet.utils.vault_profiles import VaultProfiles
+
     vp = VaultProfiles(cfg)
     vp.use_profile(name)
     console.print(f"[green]✓ Active profile: {name}[/green]")
@@ -1043,6 +1126,7 @@ def profile_use(name: str = typer.Argument(..., help="Profile to activate")) -> 
 def profile_delete(name: str = typer.Argument(...)) -> None:
     """Delete a profile and its wallet file."""
     from wallet.utils.vault_profiles import VaultProfiles
+
     vp = VaultProfiles(cfg)
     console.print(f"[yellow]This will delete profile '{name}' and its wallet file.[/yellow]")
     if not Confirm.ask("Are you sure?"):
@@ -1055,6 +1139,7 @@ def profile_delete(name: str = typer.Argument(...)) -> None:
 def profile_current() -> None:
     """Show the currently active profile name."""
     from wallet.utils.vault_profiles import VaultProfiles
+
     vp = VaultProfiles(cfg)
     console.print(vp.current_profile() or "[dim]default[/dim]")
 
@@ -1062,6 +1147,7 @@ def profile_current() -> None:
 # ------------------------------------------------------------------ #
 # Commands — Secure Sharing (Wave 9)
 # ------------------------------------------------------------------ #
+
 
 @app.command(name="share")
 def share(
@@ -1084,45 +1170,57 @@ def share(
         console.print(f"[red]❌ Key '{name}' not found.[/red]")
         raise typer.Exit(1)
     value = decrypt_entry_value(
-        key, entry.id,
-        bytes.fromhex(entry.nonce_hex), bytes.fromhex(entry.cipher_hex),
+        key,
+        entry.id,
+        bytes.fromhex(entry.nonce_hex),
+        bytes.fromhex(entry.cipher_hex),
     )
     from wallet.utils.share_token import create_share_token
+
     token = create_share_token(
-        key_name=entry.name, key_value=value,
-        service=entry.service, expires=expires, max_uses=uses,
+        key_name=entry.name,
+        key_value=value,
+        service=entry.service,
+        expires=expires,
+        max_uses=uses,
     )
     audit_log("SHARE", key_name=entry.name, status="OK", extra=f"expires={expires},uses={uses}")
-    console.print(Panel(
-        f"[bold]{token}[/bold]",
-        title="🔗 Share Token (send this to the recipient)",
-        expand=False,
-    ))
+    console.print(
+        Panel(
+            f"[bold]{token}[/bold]",
+            title="🔗 Share Token (send this to the recipient)",
+            expand=False,
+        )
+    )
 
 
 @app.command(name="share-receive")
 def share_receive(
     token: str = typer.Argument(..., help="Share token string"),
-    save_as: Optional[str] = typer.Option(None, "--as", "-n", help="Local name for the key"),
+    save_as: str | None = typer.Option(None, "--as", "-n", help="Local name for the key"),
 ) -> None:
     """Decrypt and import a received share token into this wallet."""
     key = _require_unlocked()
     payload = _load_payload(key)
     params = storage.read_kdf_params()
     from wallet.utils.share_token import redeem_share_token
+
     try:
         data = redeem_share_token(token)
     except ValueError as e:
         console.print(f"[red]❌ {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
     local_name = save_as or validate_key_name(
         Prompt.ask("Local name for this key", default=data["key_name"])
     )
     entry_id = str(uuid.uuid4())
     nonce, cipher = encrypt_entry_value(key, entry_id, data["key_value"])
     entry = APIKeyEntry(
-        id=entry_id, name=local_name, service=data.get("service", "shared"),
-        nonce_hex=nonce.hex(), cipher_hex=cipher.hex(),
+        id=entry_id,
+        name=local_name,
+        service=data.get("service", "shared"),
+        nonce_hex=nonce.hex(),
+        cipher_hex=cipher.hex(),
         prefix=data["key_value"][:8],
     )
     payload.add_entry(entry)
@@ -1135,6 +1233,7 @@ def share_receive(
 def share_list() -> None:
     """List active outbound share tokens."""
     from wallet.utils.share_token import list_share_tokens
+
     tokens = list_share_tokens()
     if not tokens:
         console.print("[dim]No active share tokens.[/dim]")
@@ -1153,6 +1252,7 @@ def share_list() -> None:
 def share_revoke(token_id: str = typer.Argument(..., help="Token ID to revoke")) -> None:
     """Revoke a share token before it expires."""
     from wallet.utils.share_token import revoke_share_token
+
     revoke_share_token(token_id)
     console.print(f"[green]✓ Token '{token_id}' revoked.[/green]")
 
@@ -1161,11 +1261,13 @@ def share_revoke(token_id: str = typer.Argument(..., help="Token ID to revoke"))
 # Commands — Webhooks (Wave 9)
 # ------------------------------------------------------------------ #
 
+
 @webhook_app.command(name="add")
 def webhook_add(
     url: str = typer.Argument(..., help="HTTPS endpoint URL"),
-    events: str = typer.Option("expiry,rotate", "--events", "-e",
-                               help="Comma-separated event types"),
+    events: str = typer.Option(
+        "expiry,rotate", "--events", "-e", help="Comma-separated event types"
+    ),
 ) -> None:
     """Register a webhook endpoint for expiry/rotation notifications.
 
@@ -1173,6 +1275,7 @@ def webhook_add(
         wallet webhook add https://hooks.slack.com/... --events expiry,rotate
     """
     from wallet.utils.webhook import WebhookRegistry
+
     reg = WebhookRegistry(cfg)
     wid = reg.add(url, events=[e.strip() for e in events.split(",")])
     console.print(f"[green]✓ Webhook registered.[/green] [dim]ID: {wid}[/dim]")
@@ -1182,6 +1285,7 @@ def webhook_add(
 def webhook_list() -> None:
     """List registered webhook endpoints."""
     from wallet.utils.webhook import WebhookRegistry
+
     reg = WebhookRegistry(cfg)
     hooks = reg.list()
     if not hooks:
@@ -1200,6 +1304,7 @@ def webhook_list() -> None:
 def webhook_remove(webhook_id: str = typer.Argument(..., help="Webhook ID")) -> None:
     """Remove a webhook by ID."""
     from wallet.utils.webhook import WebhookRegistry
+
     reg = WebhookRegistry(cfg)
     reg.remove(webhook_id)
     console.print(f"[green]✓ Webhook '{webhook_id}' removed.[/green]")
@@ -1209,6 +1314,7 @@ def webhook_remove(webhook_id: str = typer.Argument(..., help="Webhook ID")) -> 
 def webhook_test(webhook_id: str = typer.Argument(..., help="Webhook ID")) -> None:
     """Send a test payload to verify a webhook endpoint."""
     from wallet.utils.webhook import WebhookRegistry
+
     reg = WebhookRegistry(cfg)
     ok = reg.test(webhook_id)
     if ok:
@@ -1222,10 +1328,12 @@ def webhook_test(webhook_id: str = typer.Argument(..., help="Webhook ID")) -> No
 # Commands — UI Launchers
 # ------------------------------------------------------------------ #
 
+
 @app.command()
 def tui() -> None:
     """Launch the interactive full-screen TUI."""
     from wallet.ui.tui import run_tui
+
     run_tui()
 
 
@@ -1233,14 +1341,14 @@ def tui() -> None:
 def gui() -> None:
     """Launch the graphical GUI (customtkinter)."""
     from wallet.ui.gui import run_gui
+
     run_gui()
 
 
 # ------------------------------------------------------------------ #
 # Wave 10 — activate note / mvx / gen-password / stats / search-advanced
 # ------------------------------------------------------------------ #
-from wallet.utils import cli_extensions  # noqa: F401  (registers Wave 10 sub-apps)
-
+from wallet.utils import cli_extensions  # noqa: E402,F401  (imports app/helpers from cli; must be last)
 
 if __name__ == "__main__":
     app()

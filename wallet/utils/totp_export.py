@@ -7,36 +7,37 @@ Export TOTP secrets from VaultKey in industry-standard formats:
 
 No secrets are written to disk by this module — callers decide persistence.
 """
+
 from __future__ import annotations
 
-import base64
 import json
 import time
 from dataclasses import dataclass, field
-from typing import List, Optional
 from urllib.parse import quote
-
 
 # ---------------------------------------------------------------------------
 # Data model
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class TotpEntry:
     """Minimal TOTP parameters needed for export."""
-    secret: str            # base32-encoded TOTP secret
-    issuer: str            # e.g. "GitHub", "OpenAI"
-    account: str           # e.g. "user@example.com"
+
+    secret: str  # base32-encoded TOTP secret
+    issuer: str  # e.g. "GitHub", "OpenAI"
+    account: str  # e.g. "user@example.com"
     algorithm: str = "SHA1"
     digits: int = 6
     period: int = 30
     thumbnail: str = "Default"
-    tags: List[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
 # otpauth URI builder
 # ---------------------------------------------------------------------------
+
 
 def build_otpauth_uri(
     entry: TotpEntry,
@@ -66,6 +67,7 @@ def build_otpauth_uri(
 # ---------------------------------------------------------------------------
 # andOTP JSON export
 # ---------------------------------------------------------------------------
+
 
 def to_andotp_entry(entry: TotpEntry) -> dict:
     """
@@ -106,7 +108,8 @@ def export_andotp_json(entries: list[TotpEntry]) -> str:
 # ASCII QR code (optional qrcode dep)
 # ---------------------------------------------------------------------------
 
-def generate_ascii_qr(uri: str) -> Optional[str]:
+
+def generate_ascii_qr(uri: str) -> str | None:
     """
     Generate an ASCII-art QR code for a given otpauth URI.
 
@@ -114,8 +117,10 @@ def generate_ascii_qr(uri: str) -> Optional[str]:
     Returns None gracefully if the package is not installed.
     """
     try:
-        import qrcode  # type: ignore
         import io
+
+        import qrcode
+
         qr = qrcode.QRCode(
             error_correction=qrcode.constants.ERROR_CORRECT_L,
             box_size=1,
@@ -134,12 +139,13 @@ def generate_ascii_qr(uri: str) -> Optional[str]:
 # High-level helper
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class TotpExportResult:
     entry: TotpEntry
     uri: str
     andotp_dict: dict
-    ascii_qr: Optional[str] = None
+    ascii_qr: str | None = None
 
 
 def export_totp_entry(
@@ -160,7 +166,9 @@ def export_totp_entry(
     return TotpExportResult(entry=entry, uri=uri, andotp_dict=andotp, ascii_qr=qr)
 
 
-def export_all_totp(entries: list[TotpEntry], *, include_qr: bool = False) -> list[TotpExportResult]:
+def export_all_totp(
+    entries: list[TotpEntry], *, include_qr: bool = False
+) -> list[TotpExportResult]:
     """
     Bulk-export a list of TOTP entries.
 

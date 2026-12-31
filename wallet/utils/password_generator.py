@@ -32,32 +32,32 @@ import secrets
 import string
 from dataclasses import dataclass
 from enum import Flag, auto
-from typing import Optional
-
 
 # ------------------------------------------------------------------ #
 # Charset definition
 # ------------------------------------------------------------------ #
 
+
 class CharsetFlags(Flag):
     """Bitflag enum for password character set composition."""
-    LOWERCASE  = auto()   # a-z
-    UPPERCASE  = auto()   # A-Z
-    DIGITS     = auto()   # 0-9
-    SYMBOLS    = auto()   # !@#$%^&*()-_=+[]{}|;:,.<>?
-    AMBIGUOUS  = auto()   # exclude look-alike chars: 0O1lI
+
+    LOWERCASE = auto()  # a-z
+    UPPERCASE = auto()  # A-Z
+    DIGITS = auto()  # 0-9
+    SYMBOLS = auto()  # !@#$%^&*()-_=+[]{}|;:,.<>?
+    AMBIGUOUS = auto()  # exclude look-alike chars: 0O1lI
 
     # Convenience presets
-    ALPHA      = LOWERCASE | UPPERCASE
-    ALPHANUM   = LOWERCASE | UPPERCASE | DIGITS
-    ALL        = LOWERCASE | UPPERCASE | DIGITS | SYMBOLS
+    ALPHA = LOWERCASE | UPPERCASE
+    ALPHANUM = LOWERCASE | UPPERCASE | DIGITS
+    ALL = LOWERCASE | UPPERCASE | DIGITS | SYMBOLS
 
 
 _CHARSET_MAP: dict[CharsetFlags, str] = {
     CharsetFlags.LOWERCASE: string.ascii_lowercase,
     CharsetFlags.UPPERCASE: string.ascii_uppercase,
-    CharsetFlags.DIGITS:    string.digits,
-    CharsetFlags.SYMBOLS:   "!@#$%^&*()-_=+[]{}|;:,.<>?",
+    CharsetFlags.DIGITS: string.digits,
+    CharsetFlags.SYMBOLS: "!@#$%^&*()-_=+[]{}|;:,.<>?",
 }
 
 _AMBIGUOUS_CHARS = set("0O1lI")
@@ -87,36 +87,246 @@ def _build_charset(flags: CharsetFlags, exclude_ambiguous: bool = False) -> list
 # ------------------------------------------------------------------ #
 
 _EFF_WORDS: list[str] = [
-    "abbey", "abbot", "abide", "abode", "abort", "about", "above", "abuse",
-    "abyss", "acorn", "acute", "adage", "adept", "adult", "affix", "after",
-    "again", "agile", "agony", "agree", "ahead", "aided", "aimed", "aired",
-    "aisle", "alarm", "album", "alert", "alike", "align", "alley", "allow",
-    "alloy", "aloft", "alone", "along", "aloof", "aloud", "alpha", "altar",
-    "alter", "angel", "anger", "angle", "ankle", "annex", "antic", "anvil",
-    "aphid", "apple", "aptly", "arbor", "ardor", "argue", "arise", "armor",
-    "aroma", "arose", "array", "arrow", "ashen", "aspen", "attic", "audio",
-    "audit", "augur", "avail", "avian", "avoid", "avow",  "award", "aware",
-    "awful", "awoke", "axiom", "azure", "badge", "badly", "bagel", "baggy",
-    "baker", "baler", "balmy", "banal", "banjo", "banky", "barge", "basic",
-    "basil", "basis", "batch", "beach", "beard", "beast", "began", "being",
-    "below", "bench", "bevel", "birch", "birth", "bison", "black", "blade",
-    "blame", "bland", "blank", "blast", "blaze", "blend", "bless", "bliss",
-    "block", "blond", "blood", "bloom", "blown", "board", "bonus", "booby",
-    "booth", "boxer", "brace", "brain", "brave", "bravo", "brawn", "bread",
-    "break", "breed", "bribe", "brink", "brisk", "brood", "broth", "brown",
-    "brush", "buddy", "build", "built", "bulge", "bunch", "burnt", "bushy",
-    "buyer", "bylaw", "cabal", "cabin", "cache", "cadet", "camel", "cameo",
-    "canal", "candy", "cargo", "carry", "carve", "caste", "catch", "cause",
-    "cedar", "chain", "chalk", "chaos", "charm", "chase", "cheap", "check",
-    "cheek", "chess", "chief", "child", "civic", "civil", "clamp", "clang",
-    "clash", "clasp", "clave", "clean", "clear", "clerk", "click", "cliff",
-    "climb", "cling", "clink", "cloak", "clock", "clone", "close", "cloud",
-    "clove", "clown", "coach", "coast", "cobra", "comet", "comic", "copal",
-    "coral", "corer", "count", "court", "cover", "craft", "crane", "creak",
-    "creed", "creep", "crest", "crisp", "cross", "crowd", "crown", "cruel",
-    "crush", "crust", "cubic", "curly", "curve", "cyber", "cycle", "dagga",
-    "daily", "daisy", "dance", "dandy", "daring","darts", "debut", "decal",
-    "decoy", "decry", "delta", "dense", "depot", "depot", "depth", "derby",
+    "abbey",
+    "abbot",
+    "abide",
+    "abode",
+    "abort",
+    "about",
+    "above",
+    "abuse",
+    "abyss",
+    "acorn",
+    "acute",
+    "adage",
+    "adept",
+    "adult",
+    "affix",
+    "after",
+    "again",
+    "agile",
+    "agony",
+    "agree",
+    "ahead",
+    "aided",
+    "aimed",
+    "aired",
+    "aisle",
+    "alarm",
+    "album",
+    "alert",
+    "alike",
+    "align",
+    "alley",
+    "allow",
+    "alloy",
+    "aloft",
+    "alone",
+    "along",
+    "aloof",
+    "aloud",
+    "alpha",
+    "altar",
+    "alter",
+    "angel",
+    "anger",
+    "angle",
+    "ankle",
+    "annex",
+    "antic",
+    "anvil",
+    "aphid",
+    "apple",
+    "aptly",
+    "arbor",
+    "ardor",
+    "argue",
+    "arise",
+    "armor",
+    "aroma",
+    "arose",
+    "array",
+    "arrow",
+    "ashen",
+    "aspen",
+    "attic",
+    "audio",
+    "audit",
+    "augur",
+    "avail",
+    "avian",
+    "avoid",
+    "avow",
+    "award",
+    "aware",
+    "awful",
+    "awoke",
+    "axiom",
+    "azure",
+    "badge",
+    "badly",
+    "bagel",
+    "baggy",
+    "baker",
+    "baler",
+    "balmy",
+    "banal",
+    "banjo",
+    "banky",
+    "barge",
+    "basic",
+    "basil",
+    "basis",
+    "batch",
+    "beach",
+    "beard",
+    "beast",
+    "began",
+    "being",
+    "below",
+    "bench",
+    "bevel",
+    "birch",
+    "birth",
+    "bison",
+    "black",
+    "blade",
+    "blame",
+    "bland",
+    "blank",
+    "blast",
+    "blaze",
+    "blend",
+    "bless",
+    "bliss",
+    "block",
+    "blond",
+    "blood",
+    "bloom",
+    "blown",
+    "board",
+    "bonus",
+    "booby",
+    "booth",
+    "boxer",
+    "brace",
+    "brain",
+    "brave",
+    "bravo",
+    "brawn",
+    "bread",
+    "break",
+    "breed",
+    "bribe",
+    "brink",
+    "brisk",
+    "brood",
+    "broth",
+    "brown",
+    "brush",
+    "buddy",
+    "build",
+    "built",
+    "bulge",
+    "bunch",
+    "burnt",
+    "bushy",
+    "buyer",
+    "bylaw",
+    "cabal",
+    "cabin",
+    "cache",
+    "cadet",
+    "camel",
+    "cameo",
+    "canal",
+    "candy",
+    "cargo",
+    "carry",
+    "carve",
+    "caste",
+    "catch",
+    "cause",
+    "cedar",
+    "chain",
+    "chalk",
+    "chaos",
+    "charm",
+    "chase",
+    "cheap",
+    "check",
+    "cheek",
+    "chess",
+    "chief",
+    "child",
+    "civic",
+    "civil",
+    "clamp",
+    "clang",
+    "clash",
+    "clasp",
+    "clave",
+    "clean",
+    "clear",
+    "clerk",
+    "click",
+    "cliff",
+    "climb",
+    "cling",
+    "clink",
+    "cloak",
+    "clock",
+    "clone",
+    "close",
+    "cloud",
+    "clove",
+    "clown",
+    "coach",
+    "coast",
+    "cobra",
+    "comet",
+    "comic",
+    "copal",
+    "coral",
+    "corer",
+    "count",
+    "court",
+    "cover",
+    "craft",
+    "crane",
+    "creak",
+    "creed",
+    "creep",
+    "crest",
+    "crisp",
+    "cross",
+    "crowd",
+    "crown",
+    "cruel",
+    "crush",
+    "crust",
+    "cubic",
+    "curly",
+    "curve",
+    "cyber",
+    "cycle",
+    "dagga",
+    "daily",
+    "daisy",
+    "dance",
+    "dandy",
+    "daring",
+    "darts",
+    "debut",
+    "decal",
+    "decoy",
+    "decry",
+    "delta",
+    "dense",
+    "depot",
+    "depot",
+    "depth",
+    "derby",
 ]
 
 
@@ -124,22 +334,23 @@ _EFF_WORDS: list[str] = [
 # Strength scoring
 # ------------------------------------------------------------------ #
 
+
 @dataclass
 class PasswordScore:
     """Result of score_password()."""
-    score: int          # 0 (very weak) – 4 (very strong)
+
+    score: int  # 0 (very weak) - 4 (very strong)
     entropy_bits: float
-    label: str          # Very Weak | Weak | Fair | Strong | Very Strong
+    label: str  # Very Weak | Weak | Fair | Strong | Very Strong
     feedback: list[str]
 
 
 _SCORE_LABELS = ["Very Weak", "Weak", "Fair", "Strong", "Very Strong"]
 
 _COMMON_PATTERNS = [
-    re.compile(r'(.)\1{2,}'),               # 3+ repeated chars
-    re.compile(r'(?:0(?:1|2|3|4|5|6|7|8|9)){3,}'),  # sequential digits
-    re.compile(r'(?:abc|qwerty|asdf|zxcv|password|letmein|admin|welcome)',
-               re.IGNORECASE),
+    re.compile(r"(.)\1{2,}"),  # 3+ repeated chars
+    re.compile(r"(?:0(?:1|2|3|4|5|6|7|8|9)){3,}"),  # sequential digits
+    re.compile(r"(?:abc|qwerty|asdf|zxcv|password|letmein|admin|welcome)", re.IGNORECASE),
 ]
 
 
@@ -151,11 +362,11 @@ def score_password(password: str) -> PasswordScore:
     Pattern penalties subtract up to 20 bits.
 
     Score thresholds (bits):
-        0 – Very Weak  (<28)
-        1 – Weak       (28–35)
-        2 – Fair       (36–49)
-        3 – Strong     (50–63)
-        4 – Very Strong(≥64)
+        0 - Very Weak  (<28)
+        1 - Weak       (28-35)
+        2 - Fair       (36-49)
+        3 - Strong     (50-63)
+        4 - Very Strong(≥64)
     """
     if not password:
         return PasswordScore(0, 0.0, "Very Weak", ["Password is empty."])
@@ -224,6 +435,7 @@ def score_password(password: str) -> PasswordScore:
 # Password generator
 # ------------------------------------------------------------------ #
 
+
 def generate(
     length: int = 20,
     flags: CharsetFlags = CharsetFlags.ALL,
@@ -257,8 +469,7 @@ def generate(
     required_pools: list[list[str]] = []
     for flag, charset in _CHARSET_MAP.items():
         if flag in flags:
-            cls_pool = [c for c in charset
-                        if c in set(pool)]
+            cls_pool = [c for c in charset if c in set(pool)]
             if cls_pool:
                 required_pools.append(cls_pool)
 
@@ -282,7 +493,7 @@ def generate_passphrase(
     separator: str = "-",
     capitalize: bool = False,
     append_number: bool = True,
-    wordlist: Optional[list[str]] = None,
+    wordlist: list[str] | None = None,
 ) -> str:
     """
     Generate a memorable passphrase from a wordlist.
@@ -321,6 +532,7 @@ def generate_passphrase(
 # ------------------------------------------------------------------ #
 # Convenience: generate + score in one call
 # ------------------------------------------------------------------ #
+
 
 @dataclass
 class GeneratedPassword:
