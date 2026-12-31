@@ -30,22 +30,28 @@ from pathlib import Path
 
 from wallet.models.config import WalletConfig
 
-def _audit_path() -> Path:
-    """Resolve the audit log path at call time (respects VAULTKEY_* / CWD .env)."""
-    return WalletConfig().audit_log_path
+
+class _LazyConfigProxy:
+    """Resolve WalletConfig() at call time; _cfg remains monkeypatchable."""
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(WalletConfig(), name)
+
+
+_cfg = _LazyConfigProxy()
 
 
 class _AuditPathProxy:
     """Resolve audit_log_path dynamically while remaining monkeypatchable."""
 
     def __getattr__(self, name: str) -> object:
-        return getattr(_audit_path(), name)
+        return getattr(_cfg.audit_log_path, name)
 
     def __fspath__(self) -> str:
-        return str(_audit_path())
+        return str(_cfg.audit_log_path)
 
     def __str__(self) -> str:
-        return str(_audit_path())
+        return str(_cfg.audit_log_path)
 
 
 _AUDIT_PATH = _AuditPathProxy()
@@ -169,25 +175,8 @@ def read_audit_log(
     return events
 
 # Backwards-compatible alias used by wallet/core/rotate.py
-log_event = audit_logdef _AUDIT_PATH -> Path:
-    """Resolve the audit log path at call time (respects VAULTKEY_* / CWD .env)."""
-    return WalletConfig().audit_log_path
+log_event = audit_log
 
-
-class _AuditPathProxy:
-    """Resolve audit_log_path dynamically while remaining monkeypatchable."""
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(_AUDIT_PATH, name)
-
-    def __fspath__(self) -> str:
-        return str(_AUDIT_PATH)
-
-    def __str__(self) -> str:
-        return str(_AUDIT_PATH)
-
-
-_AUDIT_PATH = _AuditPathProxy()
 MAX_LOG_SIZE_BYTES: int = 5 * 1024 * 1024   # 5 MB per file
 MAX_ROTATIONS: int = 2
 
