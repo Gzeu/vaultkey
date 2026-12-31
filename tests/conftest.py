@@ -90,7 +90,7 @@ def empty_payload(password: str) -> WalletPayload:
 # Entries helper
 # ------------------------------------------------------------------ #
 
-def make_entry(
+def _make_entry(
     master_key: bytes,
     *,
     name: str = "Test Key",
@@ -127,11 +127,11 @@ def make_entry(
 def payload_with_keys(master_key: bytes, password: str) -> WalletPayload:
     """WalletPayload pre-populated with 3 entries covering different states."""
     payload = WalletPayload(master_hash=hash_master_password(password))
-    payload.add_entry(make_entry(master_key, name="Active Key", service="anthropic",
+    payload.add_entry(_make_entry(master_key, name="Active Key", service="anthropic",
                                   tags="prod,ml"))
-    payload.add_entry(make_entry(master_key, name="Expiring Key", service="openai",
+    payload.add_entry(_make_entry(master_key, name="Expiring Key", service="openai",
                                   tags="staging", days_until_expiry=5))
-    payload.add_entry(make_entry(master_key, name="Expired Key", service="cohere",
+    payload.add_entry(_make_entry(master_key, name="Expired Key", service="cohere",
                                   tags="old", already_expired=True))
     return payload
 
@@ -167,3 +167,17 @@ def saved_wallet(
     """Storage with payload_with_keys already saved to disk."""
     fresh_storage.save(master_key, kdf_params, payload_with_keys.to_dict())
     return fresh_storage, kdf_params, master_key, payload_with_keys
+
+
+@pytest.fixture()
+def make_entry(master_key: bytes):
+    """Fixture factory for APIKeyEntry with optional explicit expires_at."""
+    _UNSET = object()
+
+    def _factory(name: str = "Test Key", expires_at=_UNSET, **kwargs) -> APIKeyEntry:
+        entry = _make_entry(master_key, name=name, **kwargs)
+        if expires_at is not _UNSET:
+            entry.expires_at = expires_at
+        return entry
+
+    return _factory

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
@@ -173,6 +174,10 @@ def send_expiry_notification(
     payload = _build_payload(cfg.format, filtered)
     body = json.dumps(payload).encode()
 
+    parsed = urllib.parse.urlparse(cfg.url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False, "Invalid webhook URL scheme (only http/https allowed)"
+
     req = urllib.request.Request(
         cfg.url,
         data=body,
@@ -181,7 +186,7 @@ def send_expiry_notification(
     )
 
     try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:
+        with urllib.request.urlopen(req, timeout=_TIMEOUT_SECONDS) as resp:  # nosec B310 -- scheme validated above
             status = resp.status
             return status < 400, f"HTTP {status}"
     except urllib.error.HTTPError as e:

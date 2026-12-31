@@ -745,11 +745,11 @@ def completion(
     """
     from wallet.utils.shell_completion import install_completion, get_completion_script
     if show:
-        script = get_completion_script(shell=shell)
+        script = get_completion_script(shell=shell)  # nosec B604 -- shell is a shell-name option, not shell=True
         print(script)
         raise typer.Exit(0)
     if install:
-        path = install_completion(shell=shell)
+        path = install_completion(shell=shell)  # nosec B604 -- shell is a shell-name option, not shell=True
         console.print(f"[green]✓ Completion installed:[/green] [dim]{path}[/dim]")
         console.print("[dim]Restart your shell or source the file to activate.[/dim]")
         raise typer.Exit(0)
