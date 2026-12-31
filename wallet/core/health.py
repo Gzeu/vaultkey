@@ -3,9 +3,9 @@ health.py — API key health analysis and rotation recommendations.
 
 Provides per-entry health scoring and wallet-wide health summary.
 
-Health score (0–100):
+Health score (0-100):
   - Starts at 100
-  - -30 if expired
+  - -60 if expired (an expired key must be critical, never merely 'warning')
   - -20 if expiring within 30 days
   - -20 if not accessed in >90 days (stale)
   - -10 if never accessed
@@ -23,7 +23,7 @@ Design decisions:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -39,8 +39,8 @@ OLD_KEY_DAYS: int = 365
 class EntryHealth:
     entry_id: str
     name: str
-    score: int              # 0–100
-    grade: str              # A / B / C / D / F
+    score: int  # 0-100
+    grade: str  # A / B / C / D / F
     issues: list[str]
     recommendations: list[str]
 
@@ -52,9 +52,9 @@ class EntryHealth:
 @dataclass
 class WalletHealth:
     total: int = 0
-    healthy: int = 0        # score >= 70
-    warning: int = 0        # score 40–69
-    critical: int = 0       # score < 40
+    healthy: int = 0  # score >= 70
+    warning: int = 0  # score 40-69
+    critical: int = 0  # score < 40
     entries: list[EntryHealth] = field(default_factory=list)
 
     @property
@@ -80,16 +80,16 @@ def _score_to_grade(score: int) -> str:
     return "F"
 
 
-def analyze_entry(entry: "APIKeyEntry") -> EntryHealth:
+def analyze_entry(entry: APIKeyEntry) -> EntryHealth:
     """Compute a health score and recommendations for a single entry."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     score = 100
     issues: list[str] = []
     recs: list[str] = []
 
     # --- Expiry checks ---
     if entry.is_expired:
-        score -= 30
+        score -= 60
         issues.append("Key is expired")
         recs.append("Revoke and replace with a new key immediately")
     elif entry.expires_soon:
@@ -112,18 +112,14 @@ def analyze_entry(entry: "APIKeyEntry") -> EntryHealth:
         if days_since_access > STALE_AFTER_DAYS:
             score -= 20
             issues.append(f"Not accessed for {days_since_access} days")
-            recs.append(
-                f"Review if still in use (last used {days_since_access}d ago)"
-            )
+            recs.append(f"Review if still in use (last used {days_since_access}d ago)")
 
     # --- Age checks ---
     age_days = (now - entry.created_at).days
     if age_days > OLD_KEY_DAYS and not entry.expires_at:
         score -= 10
         issues.append(f"Key is {age_days} days old with no rotation policy")
-        recs.append(
-            f"Consider rotating — this key is over {OLD_KEY_DAYS // 365} year(s) old"
-        )
+        recs.append(f"Consider rotating — this key is over {OLD_KEY_DAYS // 365} year(s) old")
 
     # --- Access count ---
     if entry.access_count == 0:
@@ -153,7 +149,7 @@ def analyze_entry(entry: "APIKeyEntry") -> EntryHealth:
     )
 
 
-def analyze_wallet(payload: "WalletPayload") -> WalletHealth:
+def analyze_wallet(payload: WalletPayload) -> WalletHealth:
     """Compute aggregate health for the entire wallet."""
     wh = WalletHealth(total=len(payload.keys))
     for entry in payload.keys.values():

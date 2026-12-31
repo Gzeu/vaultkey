@@ -2,8 +2,8 @@
 validators.py — Input validation for CLI prompts.
 
 Validation rules:
-  - API key name: 1–128 chars, no leading/trailing whitespace, no control chars.
-  - API key value: 8–512 chars, printable ASCII only, no whitespace.
+  - API key name: 1-128 chars, no leading/trailing whitespace, no control chars.
+  - API key value: 8-512 chars, printable ASCII only, no whitespace.
   - Expiry date: ISO YYYY-MM-DD, must be in the future.
 
 Design decisions:
@@ -14,8 +14,7 @@ Design decisions:
   That would require network calls, which is out of scope for an offline tool.
 """
 
-from datetime import date, datetime, timezone
-from typing import Optional
+from datetime import UTC, date, datetime
 
 import typer
 
@@ -38,28 +37,25 @@ def validate_api_key_value(value: str) -> str:
     value = value.strip()
     if len(value) < 8:
         raise typer.BadParameter(
-            "API key value too short (min 8 characters). "
-            "Are you sure you pasted the full key?"
+            "API key value too short (min 8 characters). Are you sure you pasted the full key?"
         )
     if len(value) > 512:
         raise typer.BadParameter(
-            "API key value too long (max 512 characters). "
-            "Are you storing the right thing?"
+            "API key value too long (max 512 characters). Are you storing the right thing?"
+        )
+    if " " in value or "\t" in value or "\n" in value or "\r" in value:
+        raise typer.BadParameter(
+            "API key value contains whitespace. Keys should not contain spaces or tabs."
         )
     if not value.isprintable():
         raise typer.BadParameter(
             "API key value contains non-printable characters. "
             "Ensure you copied the raw key, not a formatted version."
         )
-    if " " in value or "\t" in value:
-        raise typer.BadParameter(
-            "API key value contains whitespace. "
-            "Keys should not contain spaces or tabs."
-        )
     return value
 
 
-def parse_expiry_date(value: str) -> Optional[datetime]:
+def parse_expiry_date(value: str) -> datetime | None:
     """
     Parse an optional expiry date string (YYYY-MM-DD).
 
@@ -79,13 +75,11 @@ def parse_expiry_date(value: str) -> Optional[datetime]:
     except ValueError:
         raise typer.BadParameter(
             f"Invalid date format '{value}'. Use YYYY-MM-DD (e.g. 2026-12-31)."
-        )
+        ) from None
 
-    expiry = datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=timezone.utc)
-    if expiry < datetime.now(timezone.utc):
-        raise typer.BadParameter(
-            f"Expiry date '{value}' is in the past. Use a future date."
-        )
+    expiry = datetime(d.year, d.month, d.day, 23, 59, 59, tzinfo=UTC)
+    if expiry < datetime.now(UTC):
+        raise typer.BadParameter(f"Expiry date '{value}' is in the past. Use a future date.")
     return expiry
 
 

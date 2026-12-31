@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.conftest import make_entry
+from tests.conftest import _make_entry as make_entry  # plain helper; pytest 9 forbids calling fixtures directly
 from wallet.core.health import analyze_entry, analyze_wallet
 from wallet.models.wallet import WalletPayload
 from wallet.core.kdf import hash_master_password

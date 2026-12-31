@@ -19,6 +19,7 @@ Security considerations:
 import os
 import platform
 from pathlib import Path
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -30,9 +31,7 @@ def _default_data_dir() -> Path:
     elif system == "Darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
-        base = Path(
-            os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")
-        )
+        base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     return base / "vaultkey"
 
 

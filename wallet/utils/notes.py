@@ -22,10 +22,10 @@ Design decisions:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from wallet.core.crypto import (
     SecureMemory,
@@ -38,12 +38,13 @@ MAX_BODY_BYTES = 65_536  # 64 KB
 
 
 def _now_utc() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 # ------------------------------------------------------------------ #
 # Model
 # ------------------------------------------------------------------ #
+
 
 class SecureNote(BaseModel):
     """
@@ -59,12 +60,13 @@ class SecureNote(BaseModel):
         created_at:   Creation timestamp (UTC).
         updated_at:   Last modification timestamp (UTC).
     """
+
     model_config = ConfigDict(strict=False)
 
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     title: str
-    body_nonce_hex: str
-    body_cipher_hex: str
+    body_nonce_hex: str = Field(validation_alias=AliasChoices("body_nonce_hex", "nonce_hex"))
+    body_cipher_hex: str = Field(validation_alias=AliasChoices("body_cipher_hex", "cipher_hex"))
     tags: list[str] = Field(default_factory=list)
     pinned: bool = False
     created_at: datetime = Field(default_factory=_now_utc)
@@ -92,10 +94,21 @@ class SecureNote(BaseModel):
     def touch(self) -> None:
         self.updated_at = _now_utc()
 
+    @property
+    def nonce_hex(self) -> str:
+        """Compatibility alias for body_nonce_hex."""
+        return self.body_nonce_hex
+
+    @property
+    def cipher_hex(self) -> str:
+        """Compatibility alias for body_cipher_hex."""
+        return self.body_cipher_hex
+
 
 # ------------------------------------------------------------------ #
 # Validation
 # ------------------------------------------------------------------ #
+
 
 def validate_note_body(body: str) -> str:
     """
@@ -122,6 +135,7 @@ def validate_note_body(body: str) -> str:
 # ------------------------------------------------------------------ #
 # Encrypt / Decrypt
 # ------------------------------------------------------------------ #
+
 
 def encrypt_note_body(
     master_key: bytes,
@@ -174,34 +188,62 @@ def decrypt_note_body(
 # High-level CRUD API
 # ------------------------------------------------------------------ #
 
-def create_note(
-    master_key: bytes,
-    title: str,
-    body: str,
-    *,
-    tags: list[str] | str = "",
-    pinned: bool = False,
+
+def _normalise_tags(tags: list[str] | str | None) -> list[str]:
+    if isinstance(tags, str):
+        return [t.strip().lower() for t in tags.split(",") if t.strip()]
+    if isinstance(tags, (list, tuple)):
+        return [str(t).strip().lower() for t in tags if str(t).strip()]
+    return []
+
+
+def _notes_dict(notes_or_payload: Any) -> dict[str, SecureNote]:
+    """Accept either a raw notes dict or a payload object exposing .notes."""
+    if isinstance(notes_or_payload, dict):
+        return notes_or_payload
+    notes = getattr(notes_or_payload, "notes", None)
+    return notes if isinstance(notes, dict) else {}
+
+
+def _resolve_note(
+    notes_or_payload: Any,
+    note_or_id: SecureNote | str,
 ) -> SecureNote:
+    if isinstance(note_or_id, SecureNote):
+        return note_or_id
+    notes = _notes_dict(notes_or_payload)
+    note = notes.get(str(note_or_id))
+    if note is None:
+        raise KeyError(f"Note not found: {note_or_id}")
+    return note
+
+
+def create_note(*args: Any, **kwargs: Any) -> SecureNote:
     """
-    Create and encrypt a new SecureNote.
+    Create and encrypt a new SecureNote, supporting both calling conventions:
 
-    Args:
-        master_key: AES-256 session key.
-        title:      Note title (plaintext).
-        body:       Note body (encrypted).
-        tags:       List or comma-separated string of tags.
-        pinned:     Whether this note is pinned.
+        create_note(master_key, title, body, tags=..., pinned=...)
+        create_note(payload, master_key, title=..., body=..., tags=..., pinned=...)
 
-    Returns:
-        A fully populated SecureNote ready for serialisation.
-
-    Raises:
-        ValueError: Title or body validation failure.
+    When a payload is supplied the note is also stored in payload.notes[key].
     """
+    if args and isinstance(args[0], (bytes, bytearray)):
+        master_key, rest = bytes(args[0]), args[1:]
+        payload = None
+    elif len(args) >= 2 and isinstance(args[1], (bytes, bytearray)):
+        payload, master_key, rest = args[0], bytes(args[1]), args[2:]
+    else:
+        raise TypeError("create_note requires a master_key (bytes) as first or second argument")
+
+    title = rest[0] if rest else kwargs.pop("title", "")
+    body = rest[1] if len(rest) > 1 else kwargs.pop("body", "")
+    tags = _normalise_tags(kwargs.pop("tags", ""))
+    pinned = bool(kwargs.pop("pinned", False))
+
     body = validate_note_body(body)
     note_id = str(uuid.uuid4())
     nonce_hex, cipher_hex = encrypt_note_body(master_key, note_id, body)
-    return SecureNote(
+    note = SecureNote(
         id=note_id,
         title=title.strip(),
         body_nonce_hex=nonce_hex,
@@ -209,73 +251,79 @@ def create_note(
         tags=tags,
         pinned=pinned,
     )
+    if payload is not None:
+        _notes_dict(payload)[note.id] = note
+    return note
 
 
-def update_note_body(
-    master_key: bytes,
-    note: SecureNote,
-    new_body: str,
-) -> SecureNote:
+def update_note_body(*args: Any) -> SecureNote:
     """
-    Re-encrypt a note's body with a fresh nonce.
+    Re-encrypt a note's body with a fresh nonce. Supports:
 
-    The note is mutated in-place and returned.
-
-    Args:
-        master_key: AES-256 session key.
-        note:       The SecureNote to update.
-        new_body:   New plaintext body.
-
-    Returns:
-        The updated SecureNote.
+        update_note_body(master_key, note, new_body)
+        update_note_body(master_key, note_id, new_body)
+        update_note_body(payload, master_key, note_id, new_body)
     """
+    if args and isinstance(args[0], (bytes, bytearray)):
+        master_key, rest = bytes(args[0]), args[1:]
+        payload = None
+    elif len(args) >= 2 and isinstance(args[1], (bytes, bytearray)):
+        payload, master_key, rest = args[0], bytes(args[1]), args[2:]
+    else:
+        raise TypeError("update_note_body requires a master_key (bytes)")
+
+    note_arg, new_body = rest[0], rest[1]
+    note = _resolve_note(payload, note_arg)
     new_body = validate_note_body(new_body)
     nonce_hex, cipher_hex = encrypt_note_body(master_key, note.id, new_body)
     note.body_nonce_hex = nonce_hex
     note.body_cipher_hex = cipher_hex
     note.touch()
+    if payload is not None and isinstance(note_arg, str):
+        _notes_dict(payload)[note.id] = note
     return note
 
 
-def retrieve_note_body(
-    master_key: bytes,
-    note: SecureNote,
-) -> str:
-    """
-    Decrypt and return a note's body.
+def retrieve_note_body(*args: Any) -> str:
+    """Decrypt and return a note's body. Accepts (master_key, note) or (payload, master_key, id)."""
+    if args and isinstance(args[0], (bytes, bytearray)):
+        master_key, rest = bytes(args[0]), args[1:]
+        payload = None
+    elif len(args) >= 2 and isinstance(args[1], (bytes, bytearray)):
+        payload, master_key, rest = args[0], bytes(args[1]), args[2:]
+    else:
+        raise TypeError("retrieve_note_body requires a master_key (bytes)")
 
-    Raises:
-        cryptography.exceptions.InvalidTag: Decryption/auth failure.
-    """
-    return decrypt_note_body(
-        master_key, note.id, note.body_nonce_hex, note.body_cipher_hex
-    )
+    note = _resolve_note(payload, rest[0])
+    return decrypt_note_body(master_key, note.id, note.body_nonce_hex, note.body_cipher_hex)
 
 
-# ------------------------------------------------------------------ #
-# Notes collection helpers (for use on WalletPayload.notes dict)
-# ------------------------------------------------------------------ #
+def delete_note(payload: Any, note_id: str) -> bool:
+    """Remove a note from the payload's notes dict. Returns True if removed."""
+    notes = _notes_dict(payload)
+    if note_id not in notes:
+        return False
+    del notes[note_id]
+    return True
+
 
 def list_notes(
-    notes: dict[str, SecureNote],
+    notes_or_payload: Any,
     *,
     tag: str = "",
     query: str = "",
     pinned_first: bool = True,
 ) -> list[SecureNote]:
     """
-    Filter and sort a notes dict.
+    Filter and sort a notes dict (or a payload object with a .notes dict).
 
     Args:
-        notes:        The notes dict from WalletPayload.
+        notes_or_payload: The notes dict or WalletPayload.
         tag:          If set, return only notes with this tag.
         query:        Substring search on title and tags.
         pinned_first: If True, pinned notes appear first.
-
-    Returns:
-        Sorted list of SecureNote.
     """
-    results = list(notes.values())
+    results = list(_notes_dict(notes_or_payload).values())
 
     if tag:
         t = tag.lower()
@@ -283,21 +331,14 @@ def list_notes(
 
     if query:
         q = query.lower()
-        results = [
-            n for n in results
-            if q in n.title.lower() or any(q in t for t in n.tags)
-        ]
+        results = [n for n in results if q in n.title.lower() or any(q in t for t in n.tags)]
 
     if pinned_first:
         results.sort(key=lambda n: (not n.pinned, n.updated_at), reverse=False)
         # Secondary sort: by updated_at desc within each pin group
-        pinned = sorted(
-            [n for n in results if n.pinned],
-            key=lambda n: n.updated_at, reverse=True
-        )
+        pinned = sorted([n for n in results if n.pinned], key=lambda n: n.updated_at, reverse=True)
         unpinned = sorted(
-            [n for n in results if not n.pinned],
-            key=lambda n: n.updated_at, reverse=True
+            [n for n in results if not n.pinned], key=lambda n: n.updated_at, reverse=True
         )
         results = pinned + unpinned
     else:

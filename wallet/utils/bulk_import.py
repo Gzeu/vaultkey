@@ -24,6 +24,7 @@ import csv
 import io
 import json
 from dataclasses import dataclass, field
+from datetime import UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -36,12 +37,13 @@ ConflictStrategy = Literal["skip", "overwrite", "rename"]
 @dataclass
 class RawEntry:
     """Parsed entry before encryption."""
+
     name: str
     value: str
     service: str = ""
     tags: str = ""
     description: str = ""
-    expires: str = ""       # YYYY-MM-DD string; empty = no expiry
+    expires: str = ""  # YYYY-MM-DD string; empty = no expiry
 
 
 @dataclass
@@ -61,6 +63,7 @@ class BulkImportResult:
 # Parsers
 # ------------------------------------------------------------------ #
 
+
 def _parse_env(text: str) -> list[RawEntry]:
     """Parse KEY=value lines. KEY becomes both name and (lowercased) service."""
     entries: list[RawEntry] = []
@@ -72,11 +75,13 @@ def _parse_env(text: str) -> list[RawEntry]:
         key = key.strip()
         value = value.strip().strip('"').strip("'")
         if key and value:
-            entries.append(RawEntry(
-                name=key,
-                value=value,
-                service=key.lower().replace("_api_key", "").replace("_", "-"),
-            ))
+            entries.append(
+                RawEntry(
+                    name=key,
+                    value=value,
+                    service=key.lower().replace("_api_key", "").replace("_", "-"),
+                )
+            )
     return entries
 
 
@@ -96,14 +101,16 @@ def _parse_json(text: str) -> list[RawEntry]:
         value = str(obj.get("value", "")).strip()
         if not name or not value:
             raise ValueError(f"Item {i} missing required 'name' or 'value'.")
-        entries.append(RawEntry(
-            name=name,
-            value=value,
-            service=str(obj.get("service", "")).strip(),
-            tags=str(obj.get("tags", "")).strip(),
-            description=str(obj.get("description", "")).strip(),
-            expires=str(obj.get("expires", "")).strip(),
-        ))
+        entries.append(
+            RawEntry(
+                name=name,
+                value=value,
+                service=str(obj.get("service", "")).strip(),
+                tags=str(obj.get("tags", "")).strip(),
+                description=str(obj.get("description", "")).strip(),
+                expires=str(obj.get("expires", "")).strip(),
+            )
+        )
     return entries
 
 
@@ -122,14 +129,16 @@ def _parse_csv(text: str) -> list[RawEntry]:
         value = row_lower.get("value", "").strip()
         if not name or not value:
             raise ValueError(f"Row {i}: missing 'name' or 'value'.")
-        entries.append(RawEntry(
-            name=name,
-            value=value,
-            service=row_lower.get("service", ""),
-            tags=row_lower.get("tags", ""),
-            description=row_lower.get("description", ""),
-            expires=row_lower.get("expires", ""),
-        ))
+        entries.append(
+            RawEntry(
+                name=name,
+                value=value,
+                service=row_lower.get("service", ""),
+                tags=row_lower.get("tags", ""),
+                description=row_lower.get("description", ""),
+                expires=row_lower.get("expires", ""),
+            )
+        )
     return entries
 
 
@@ -148,18 +157,17 @@ def parse_file(path: Path) -> list[RawEntry]:
         return _parse_json(text)
     if suffix == ".csv":
         return _parse_csv(text)
-    raise ValueError(
-        f"Unsupported file type '{suffix}'. Use .env, .json, or .csv."
-    )
+    raise ValueError(f"Unsupported file type '{suffix}'. Use .env, .json, or .csv.")
 
 
 # ------------------------------------------------------------------ #
 # Importer
 # ------------------------------------------------------------------ #
 
+
 def apply_bulk_import(
     raw_entries: list[RawEntry],
-    payload: "WalletPayload",
+    payload: WalletPayload,
     encryption_key: bytes,
     strategy: ConflictStrategy = "rename",
 ) -> BulkImportResult:
@@ -178,7 +186,7 @@ def apply_bulk_import(
         BulkImportResult with counters and any error messages.
     """
     import uuid
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from wallet.core.crypto import encrypt_entry_value
     from wallet.models.wallet import APIKeyEntry
@@ -189,7 +197,7 @@ def apply_bulk_import(
     for raw in raw_entries:
         try:
             name = validate_key_name(raw.name)
-        except ValueError as e:
+        except Exception as e:  # validation errors (ValueError / click.BadParameter)
             result.errors.append(f"{raw.name!r}: invalid name — {e}")
             continue
 
@@ -202,12 +210,10 @@ def apply_bulk_import(
                 continue
             elif strategy == "overwrite":
                 # Re-encrypt in-place under existing UUID
-                nonce, cipher = encrypt_entry_value(
-                    encryption_key, existing.id, raw.value
-                )
+                nonce, cipher = encrypt_entry_value(encryption_key, existing.id, raw.value)
                 existing.nonce_hex = nonce.hex()
                 existing.cipher_hex = cipher.hex()
-                existing.updated_at = datetime.now(timezone.utc)
+                existing.updated_at = datetime.now(UTC)
                 if raw.service:
                     existing.service = raw.service
                 payload.touch()
@@ -234,7 +240,9 @@ def apply_bulk_import(
             cipher_hex=cipher.hex(),
             prefix=raw.value[:8] if raw.value else "",
             description=raw.description or None,
-            tags=raw.tags,
+            tags=[t.strip().lower() for t in raw.tags.split(",") if t.strip()]
+            if isinstance(raw.tags, str)
+            else raw.tags,
             expires_at=parse_expiry_date(raw.expires) if raw.expires else None,
         )
         payload.add_entry(entry)

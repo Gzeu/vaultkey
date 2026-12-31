@@ -23,9 +23,9 @@ import hashlib
 import hmac
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from wallet.core.crypto import derive_entry_subkey
+from wallet.core.crypto import decrypt_entry_value, derive_entry_subkey
 
 if TYPE_CHECKING:
     from wallet.models.wallet import WalletPayload
@@ -41,7 +41,7 @@ class IntegrityReport:
     manifest_present: bool
     entries_checked: int
     structural_errors: list[str]
-    hmac_valid: bool | None   # None = manifest absent
+    hmac_valid: bool | None  # None = manifest absent
 
     def __str__(self) -> str:
         if self.ok:
@@ -51,7 +51,7 @@ class IntegrityReport:
         return f"INTEGRITY FAIL: {issues}{hmac_str}"
 
 
-def compute_manifest(master_key: bytes, payload: "WalletPayload") -> str:
+def compute_manifest(master_key: bytes, payload: "WalletPayload | dict[str, Any]") -> str:
     """
     Compute HMAC-SHA256 over the sorted (entry_id, cipher_hex) pairs.
 
@@ -68,12 +68,21 @@ def compute_manifest(master_key: bytes, payload: "WalletPayload") -> str:
     # FIX: use hmac.HMAC() instead of deprecated hmac.new()
     mac = hmac.HMAC(subkey, digestmod=hashlib.sha256)
     # Sort by entry_id for determinism
-    for entry_id in sorted(payload.keys):
-        entry = payload.keys[entry_id]
-        mac.update(entry_id.encode())
-        mac.update(b":")
-        mac.update(entry.cipher_hex.encode())
-        mac.update(b"\n")
+    if isinstance(payload, dict):
+        entries: dict[str, Any] = payload.get("keys") or {}
+        for entry_id in sorted(entries):
+            entry = entries[entry_id]
+            mac.update(entry_id.encode())
+            mac.update(b":")
+            mac.update(str(entry.get("cipher_hex", "")).encode())
+            mac.update(b"\n")
+    else:
+        for entry_id in sorted(payload.keys):
+            entry = payload.keys[entry_id]
+            mac.update(entry_id.encode())
+            mac.update(b":")
+            mac.update(entry.cipher_hex.encode())
+            mac.update(b"\n")
     return mac.hexdigest()
 
 
@@ -101,12 +110,13 @@ def verify_integrity(
     """
     structural_errors: list[str] = []
 
+    if not payload.master_hash:
+        structural_errors.append("Missing master_hash — cannot verify password binding")
+
     for entry_id, entry in payload.keys.items():
         # ID consistency
         if entry.id != entry_id:
-            structural_errors.append(
-                f"ID mismatch: key='{entry_id}' entry.id='{entry.id}'"
-            )
+            structural_errors.append(f"ID mismatch: key='{entry_id}' entry.id='{entry.id}'")
         # Nonce
         if not entry.nonce_hex:
             structural_errors.append(f"Missing nonce_hex for entry '{entry_id}'")
@@ -118,9 +128,7 @@ def verify_integrity(
                         f"Invalid nonce length ({len(nonce_bytes)}B) for '{entry_id}'"
                     )
             except ValueError:
-                structural_errors.append(
-                    f"Non-hex nonce_hex for entry '{entry_id}'"
-                )
+                structural_errors.append(f"Non-hex nonce_hex for entry '{entry_id}'")
         # Cipher
         if not entry.cipher_hex:
             structural_errors.append(f"Missing cipher_hex for entry '{entry_id}'")
@@ -128,9 +136,18 @@ def verify_integrity(
             try:
                 bytes.fromhex(entry.cipher_hex)
             except ValueError:
-                structural_errors.append(
-                    f"Non-hex cipher_hex for entry '{entry_id}'"
-                )
+                structural_errors.append(f"Non-hex cipher_hex for entry '{entry_id}'")
+            else:
+                # Verify AES-GCM authentication tag even when no HMAC manifest is present.
+                try:
+                    decrypt_entry_value(
+                        master_key,
+                        entry.id,
+                        bytes.fromhex(entry.nonce_hex),
+                        bytes.fromhex(entry.cipher_hex),
+                    )
+                except Exception:
+                    structural_errors.append(f"Entry '{entry_id}' failed authenticated decryption")
 
     # HMAC check
     hmac_valid: bool | None = None
@@ -138,8 +155,8 @@ def verify_integrity(
 
     if manifest_present:
         expected = compute_manifest(master_key, payload)
-        stored = payload.integrity_hmac  # type: ignore[attr-defined]
-        hmac_valid = hmac.compare_digest(expected, stored)
+        stored = payload.integrity_hmac
+        hmac_valid = hmac.compare_digest(expected, stored or "")
         if not hmac_valid:
             structural_errors.append("HMAC manifest mismatch — payload may have been tampered")
 
@@ -159,8 +176,7 @@ def verify_integrity(
     else:
         if not manifest_present:
             log.warning(
-                "Wallet has no integrity manifest. "
-                "It will be added automatically on next save."
+                "Wallet has no integrity manifest. It will be added automatically on next save."
             )
 
     return report

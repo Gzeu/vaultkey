@@ -27,11 +27,9 @@ Integration: add this import at the bottom of wallet/ui/cli.py:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 import typer
 from rich import box
-from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
@@ -42,13 +40,10 @@ from wallet.ui.cli import (
     _save_payload,
     _status_color,
     app,
-    cfg,
     console,
-    session,
     storage,
 )
 from wallet.utils.audit import audit_log
-
 
 # ------------------------------------------------------------------ #
 # Sub-apps
@@ -64,6 +59,7 @@ app.add_typer(mvx_app, name="mvx")
 # ================================================================== #
 # Password / Passphrase generators
 # ================================================================== #
+
 
 @app.command(name="gen-password")
 def gen_password(
@@ -153,13 +149,14 @@ def gen_passphrase(
 # External import (Bitwarden / 1Password / KeePass)
 # ================================================================== #
 
+
 @app.command(name="import-external")
 def import_external(
     file: str = typer.Argument(..., help="Path to Bitwarden JSON, 1Password CSV, or KeePass CSV"),
-    fmt: str = typer.Option("auto", "--format", "-f",
-                            help="auto | bitwarden | 1password | keepass"),
-    strategy: str = typer.Option("rename", "--on-conflict",
-                                 help="skip | overwrite | rename"),
+    fmt: str = typer.Option(
+        "auto", "--format", "-f", help="auto | bitwarden | 1password | keepass"
+    ),
+    strategy: str = typer.Option("rename", "--on-conflict", help="skip | overwrite | rename"),
     dry_run: bool = typer.Option(False, "--dry-run"),
 ) -> None:
     """Import secrets from Bitwarden, 1Password, or KeePass export files.
@@ -188,7 +185,7 @@ def import_external(
         result = parse_external_export(src, fmt=fmt_typed)
     except ValueError as e:
         console.print(f"[red]\u274c Parse error: {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     if result.warnings:
         for w in result.warnings:
@@ -212,7 +209,10 @@ def import_external(
         raise typer.Exit(1)
 
     import_result = apply_bulk_import(
-        result.entries, payload, key, strategy=strategy  # type: ignore[arg-type]
+        result.entries,
+        payload,
+        key,
+        strategy=strategy,  # type: ignore[arg-type]
     )
     if import_result.errors:
         for err in import_result.errors:
@@ -220,7 +220,8 @@ def import_external(
 
     _save_payload(payload, key, params)
     audit_log(
-        "IMPORT_EXTERNAL", status="OK",
+        "IMPORT_EXTERNAL",
+        status="OK",
         extra=(
             f"source={src.name},fmt={fmt},"
             f"added={import_result.added},skipped={import_result.skipped},"
@@ -241,10 +242,11 @@ def import_external(
 # Stats
 # ================================================================== #
 
+
 @app.command(name="stats")
 def stats(
     top: int = typer.Option(5, "--top", "-n", help="Number of top items per category"),
-    export_md: Optional[str] = typer.Option(
+    export_md: str | None = typer.Option(
         None, "--export-md", help="Save Markdown report to this path"
     ),
 ) -> None:
@@ -257,30 +259,35 @@ def stats(
     """
     key = _require_unlocked()
     payload = _load_payload(key)
-    from wallet.utils.stats import VaultStats, compute_stats, format_stats_report
+    from wallet.utils.stats import compute_stats
 
     st = compute_stats(payload)
 
     score_color = (
-        "bright_green" if st.vault_score >= 80
-        else "green" if st.vault_score >= 60
-        else "yellow" if st.vault_score >= 40
+        "bright_green"
+        if st.vault_score >= 80
+        else "green"
+        if st.vault_score >= 60
+        else "yellow"
+        if st.vault_score >= 40
         else "red"
     )
 
-    console.print(Panel(
-        f"Vault Score: [{score_color}][bold]{st.vault_score}/100[/bold][/{score_color}]\n"
-        f"Total: {st.total}  Active: [green]{st.active}[/green]  "
-        f"Expired: [red]{st.expired}[/red]  "
-        f"Expiring: [yellow]{st.expiring_soon}[/yellow]  "
-        f"Revoked: [dim]{st.revoked}[/dim]\n"
-        f"Unused (30d+): [yellow]{st.unused}[/yellow]  "
-        f"Never rotated: [orange1]{st.never_rotated}[/orange1]\n"
-        f"Avg age: {st.average_age_days}d  "
-        f"Avg rotation lag: {st.average_rotation_lag_days}d",
-        title="\U0001f4ca Vault Statistics",
-        expand=False,
-    ))
+    console.print(
+        Panel(
+            f"Vault Score: [{score_color}][bold]{st.vault_score}/100[/bold][/{score_color}]\n"
+            f"Total: {st.total}  Active: [green]{st.active}[/green]  "
+            f"Expired: [red]{st.expired}[/red]  "
+            f"Expiring: [yellow]{st.expiring_soon}[/yellow]  "
+            f"Revoked: [dim]{st.revoked}[/dim]\n"
+            f"Unused (30d+): [yellow]{st.unused}[/yellow]  "
+            f"Never rotated: [orange1]{st.never_rotated}[/orange1]\n"
+            f"Avg age: {st.average_age_days}d  "
+            f"Avg rotation lag: {st.average_rotation_lag_days}d",
+            title="\U0001f4ca Vault Statistics",
+            expand=False,
+        )
+    )
 
     if st.tag_distribution:
         tag_table = Table(box=box.SIMPLE, title="Top Tags", header_style="bold cyan")
@@ -301,6 +308,7 @@ def stats(
 
     if export_md:
         from wallet.utils.batch_export import export_markdown
+
         n = export_markdown(payload, Path(export_md))
         console.print(f"[green]\u2713 Markdown report saved: {export_md} ({n} entries)[/green]")
 
@@ -309,11 +317,13 @@ def stats(
 # Export report
 # ================================================================== #
 
+
 @app.command(name="export-report")
 def export_report(
     output: str = typer.Option("vault_report.md", "--output", "-o"),
-    fmt: str = typer.Option("markdown", "--format", "-f",
-                            help="markdown | json_redacted | encrypted_json"),
+    fmt: str = typer.Option(
+        "markdown", "--format", "-f", help="markdown | json_redacted | encrypted_json"
+    ),
 ) -> None:
     """Export vault inventory report (no key values included unless encrypted).
 
@@ -328,7 +338,7 @@ def export_report(
 
     out_path = Path(output)
     fmt_typed: ExportFormat = fmt  # type: ignore[assignment]
-    export_password: Optional[str] = None
+    export_password: str | None = None
 
     if fmt == "encrypted_json":
         export_password = typer.prompt("Export password", hide_input=True)
@@ -338,13 +348,15 @@ def export_report(
 
     try:
         n = export_vault(
-            payload, out_path, fmt_typed,
+            payload,
+            out_path,
+            fmt_typed,
             master_key=key if fmt == "encrypted_json" else None,
             export_password=export_password,
         )
     except ValueError as e:
         console.print(f"[red]\u274c {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     audit_log("EXPORT", status="OK", extra=f"fmt={fmt},file={output},entries={n}")
     console.print(f"[green]\u2713 Exported {n} entries to {output} ({fmt})[/green]")
@@ -353,6 +365,7 @@ def export_report(
 # ================================================================== #
 # Advanced search
 # ================================================================== #
+
 
 @app.command(name="search-advanced")
 def search_advanced_cmd(
@@ -378,7 +391,8 @@ def search_advanced_cmd(
     from wallet.utils.search_advanced import advanced_search
 
     results = advanced_search(
-        payload, query,
+        payload,
+        query,
         include_revoked=include_revoked,
         include_expired=not no_expired,
     )
@@ -397,7 +411,8 @@ def search_advanced_cmd(
     for r in results:
         c = _status_color(r.entry.status_label)
         table.add_row(
-            r.entry.name, r.entry.service,
+            r.entry.name,
+            r.entry.service,
             ", ".join(r.entry.tags),
             f"[{c}]{r.entry.status_label}[/{c}]",
             str(r.score),
@@ -411,10 +426,11 @@ def search_advanced_cmd(
 # Secure Notes
 # ================================================================== #
 
+
 @note_app.command(name="add")
 def note_add(
     title: str = typer.Argument(..., help="Note title"),
-    tags: Optional[str] = typer.Option(None, "--tags", "-t"),
+    tags: str | None = typer.Option(None, "--tags", "-t"),
     pinned: bool = typer.Option(False, "--pin"),
 ) -> None:
     """Add a new encrypted secure note. Body is entered interactively."""
@@ -422,8 +438,11 @@ def note_add(
     payload = _load_payload(key)
     params = storage.read_kdf_params()
 
-    console.print("[dim]Enter note body (paste text, then press Ctrl+D / Ctrl+Z+Enter to finish):[/dim]")
+    console.print(
+        "[dim]Enter note body (paste text, then press Ctrl+D / Ctrl+Z+Enter to finish):[/dim]"
+    )
     import sys
+
     body_lines = []
     try:
         for line in sys.stdin:
@@ -442,12 +461,12 @@ def note_add(
         note = create_note(key, title, body, tags=tags or "", pinned=pinned)
     except ValueError as e:
         console.print(f"[red]\u274c {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     # Store in payload extra field
-    if not hasattr(payload, "notes") or not isinstance(getattr(payload, "notes", None), dict):
-        object.__setattr__(payload, "notes", {})
-    notes_dict = getattr(payload, "notes")
+    if not isinstance(getattr(payload, "notes", None), dict):
+        payload.notes = {}
+    notes_dict = payload.notes
     notes_dict[note.id] = note.model_dump(mode="json")
     payload.touch()
 
@@ -475,7 +494,11 @@ def note_get(
     target = None
     for nid, ndata in notes_raw.items():
         note = SecureNote.model_validate(ndata) if isinstance(ndata, dict) else ndata
-        if nid == title_or_id or nid.startswith(title_or_id) or note.title.lower() == title_or_id.lower():
+        if (
+            nid == title_or_id
+            or nid.startswith(title_or_id)
+            or note.title.lower() == title_or_id.lower()
+        ):
             target = note
             break
 
@@ -487,22 +510,24 @@ def note_get(
         body = retrieve_note_body(key, target)
     except Exception as e:
         console.print(f"[red]\u274c Decryption failed: {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     pin_icon = "\U0001f4cc " if target.pinned else ""
     tags_str = ", ".join(target.tags) if target.tags else "—"
-    console.print(Panel(
-        body,
-        title=f"{pin_icon}[bold]{target.title}[/bold]  [dim]tags: {tags_str}[/dim]  "
-              f"[dim]updated: {target.updated_at.strftime('%Y-%m-%d')}[/dim]",
-        expand=True,
-    ))
+    console.print(
+        Panel(
+            body,
+            title=f"{pin_icon}[bold]{target.title}[/bold]  [dim]tags: {tags_str}[/dim]  "
+            f"[dim]updated: {target.updated_at.strftime('%Y-%m-%d')}[/dim]",
+            expand=True,
+        )
+    )
 
 
 @note_app.command(name="list")
 def note_list(
-    tag: Optional[str] = typer.Option(None, "--tag", "-t"),
-    query: Optional[str] = typer.Argument(None),
+    tag: str | None = typer.Option(None, "--tag", "-t"),
+    query: str | None = typer.Argument(None),
 ) -> None:
     """List all secure notes (titles only)."""
     key = _require_unlocked()
@@ -511,12 +536,11 @@ def note_list(
 
     notes_raw = getattr(payload, "notes", {})
     if not isinstance(notes_raw, dict) or not notes_raw:
-        console.print("[dim]No notes found. Add one with: wallet note add \"My Note\"[/dim]")
+        console.print('[dim]No notes found. Add one with: wallet note add "My Note"[/dim]')
         raise typer.Exit(0)
 
     notes_dict = {
-        k: SecureNote.model_validate(v) if isinstance(v, dict) else v
-        for k, v in notes_raw.items()
+        k: SecureNote.model_validate(v) if isinstance(v, dict) else v for k, v in notes_raw.items()
     }
 
     results = list_notes(notes_dict, tag=tag or "", query=query or "")
@@ -530,7 +554,9 @@ def note_list(
     for note in results:
         pin = "\U0001f4cc" if note.pinned else ""
         table.add_row(
-            pin, note.title, ", ".join(note.tags) or "—",
+            pin,
+            note.title,
+            ", ".join(note.tags) or "—",
             note.updated_at.strftime("%Y-%m-%d"),
             note.id[:8] + "...",
         )
@@ -544,8 +570,9 @@ def note_delete(title_or_id: str = typer.Argument(...)) -> None:
     key = _require_unlocked()
     payload = _load_payload(key)
     params = storage.read_kdf_params()
-    from wallet.utils.notes import SecureNote
     from rich.prompt import Confirm
+
+    from wallet.utils.notes import SecureNote
 
     notes_raw = getattr(payload, "notes", {})
     if not isinstance(notes_raw, dict):
@@ -555,7 +582,11 @@ def note_delete(title_or_id: str = typer.Argument(...)) -> None:
     target_id = None
     for nid, ndata in notes_raw.items():
         note = SecureNote.model_validate(ndata) if isinstance(ndata, dict) else ndata
-        if nid == title_or_id or nid.startswith(title_or_id) or note.title.lower() == title_or_id.lower():
+        if (
+            nid == title_or_id
+            or nid.startswith(title_or_id)
+            or note.title.lower() == title_or_id.lower()
+        ):
             target_id = nid
             target_title = note.title
             break
@@ -565,6 +596,7 @@ def note_delete(title_or_id: str = typer.Argument(...)) -> None:
         raise typer.Exit(1)
 
     if not Confirm.ask(f"Delete note '[bold]{target_title}[/bold]'?"):
+        console.print("[dim]Cancelled.[/dim]")
         raise typer.Exit(0)
 
     del notes_raw[target_id]
@@ -578,18 +610,16 @@ def note_delete(title_or_id: str = typer.Argument(...)) -> None:
 # MultiversX (EGLD) commands
 # ================================================================== #
 
+
 @mvx_app.command(name="add")
 def mvx_add(
     label: str = typer.Argument(..., help="Human-readable wallet label"),
-    address: Optional[str] = typer.Option(None, "--address", "-a", help="erd1... address"),
-    network: str = typer.Option("mainnet", "--network", "-n",
-                                help="mainnet | devnet | testnet"),
-    tags: Optional[str] = typer.Option(None, "--tags", "-t"),
-    description: Optional[str] = typer.Option(None, "--desc", "-d"),
-    has_seed: bool = typer.Option(True, "--seed/--no-seed",
-                                   help="Prompt for BIP-39 seed phrase"),
-    has_privkey: bool = typer.Option(False, "--privkey",
-                                     help="Also prompt for private key hex"),
+    address: str | None = typer.Option(None, "--address", "-a", help="erd1... address"),
+    network: str = typer.Option("mainnet", "--network", "-n", help="mainnet | devnet | testnet"),
+    tags: str | None = typer.Option(None, "--tags", "-t"),
+    description: str | None = typer.Option(None, "--desc", "-d"),
+    has_seed: bool = typer.Option(True, "--seed/--no-seed", help="Prompt for BIP-39 seed phrase"),
+    has_privkey: bool = typer.Option(False, "--privkey", help="Also prompt for private key hex"),
 ) -> None:
     """Store a MultiversX wallet seed phrase and/or private key securely.
 
@@ -604,15 +634,12 @@ def mvx_add(
 
     from wallet.core.mvx import store_mvx_entry
     from wallet.core.mvx_wallet_payload import MvxPayloadMixin
-    from wallet.utils.validators import validate_key_name
 
-    seed_phrase: Optional[str] = None
-    privkey_hex: Optional[str] = None
+    seed_phrase: str | None = None
+    privkey_hex: str | None = None
 
     if has_seed:
-        seed_phrase = typer.prompt(
-            "BIP-39 seed phrase (12/15/18/21/24 words)", hide_input=True
-        )
+        seed_phrase = typer.prompt("BIP-39 seed phrase (12/15/18/21/24 words)", hide_input=True)
     if has_privkey:
         privkey_hex = typer.prompt("Private key hex (64 chars)", hide_input=True)
 
@@ -622,7 +649,8 @@ def mvx_add(
 
     try:
         entry = store_mvx_entry(
-            key, label,
+            key,
+            label,
             seed_phrase=seed_phrase,
             privkey_hex=privkey_hex,
             address=address,
@@ -632,15 +660,19 @@ def mvx_add(
         )
     except ValueError as e:
         console.print(f"[red]\u274c {e}[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from e
 
     mvx = MvxPayloadMixin(payload)
     mvx.add_mvx_entry(entry)
     data = mvx.to_dict_with_mvx()
     storage.save(key, params, data)
 
-    audit_log("MVX_ADD", key_name=label, status="OK",
-              extra=f"network={network},has_seed={has_seed},has_privkey={has_privkey}")
+    audit_log(
+        "MVX_ADD",
+        key_name=label,
+        status="OK",
+        extra=f"network={network},has_seed={has_seed},has_privkey={has_privkey}",
+    )
     console.print(f"[green]\u2713 MultiversX wallet stored:[/green] {label}")
     if address:
         console.print(f"[dim]Address: {address}[/dim]")
@@ -677,9 +709,9 @@ def mvx_get(
     lines = [
         f"[bold]{entry.label}[/bold]",
         f"  Network:     {entry.network}",
-        f"  Address:     {entry.address or '\u2014'}",
-        f"  Tags:        {', '.join(entry.tags) or '\u2014'}",
-        f"  Description: {entry.description or '\u2014'}",
+        f"  Address:     {entry.address or '—'}",
+        f"  Tags:        {', '.join(entry.tags) or '—'}",
+        f"  Description: {entry.description or '—'}",
         f"  Has seed:    {'yes' if entry.has_seed else 'no'}",
         f"  Has privkey: {'yes' if entry.has_privkey else 'no'}",
         f"  Created:     {entry.created_at.strftime('%Y-%m-%d %H:%M UTC')}",
@@ -706,8 +738,8 @@ def mvx_get(
 
 @mvx_app.command(name="list")
 def mvx_list(
-    network: Optional[str] = typer.Option(None, "--network", "-n"),
-    query: Optional[str] = typer.Argument(None),
+    network: str | None = typer.Option(None, "--network", "-n"),
+    query: str | None = typer.Argument(None),
 ) -> None:
     """List all stored MultiversX wallet entries."""
     key = _require_unlocked()
@@ -719,7 +751,7 @@ def mvx_list(
     results = mvx.search_mvx(query=query or "", network=network or "")
 
     if not results:
-        console.print("[dim]No MultiversX entries. Add one with: wallet mvx add \"My Wallet\"[/dim]")
+        console.print('[dim]No MultiversX entries. Add one with: wallet mvx add "My Wallet"[/dim]')
         raise typer.Exit(0)
 
     table = Table(box=box.ROUNDED, header_style="bold cyan")
@@ -730,7 +762,11 @@ def mvx_list(
     table.add_column("Has Seed", justify="center")
     table.add_column("Has Key", justify="center")
     for entry in results:
-        addr = entry.address[:16] + "..." if entry.address and len(entry.address) > 20 else (entry.address or "—")
+        addr = (
+            entry.address[:16] + "..."
+            if entry.address and len(entry.address) > 20
+            else (entry.address or "—")
+        )
         table.add_row(
             entry.label,
             entry.network,
@@ -750,8 +786,9 @@ def mvx_delete(label_or_id: str = typer.Argument(...)) -> None:
     payload = _load_payload(key)
     params = storage.read_kdf_params()
 
-    from wallet.core.mvx_wallet_payload import MvxPayloadMixin
     from rich.prompt import Confirm
+
+    from wallet.core.mvx_wallet_payload import MvxPayloadMixin
 
     mvx = MvxPayloadMixin(payload)
     entry = mvx.get_mvx_entry(label_or_id)
@@ -760,10 +797,9 @@ def mvx_delete(label_or_id: str = typer.Argument(...)) -> None:
         console.print(f"[red]\u274c MultiversX entry '{label_or_id}' not found.[/red]")
         raise typer.Exit(1)
 
-    console.print(
-        f"[yellow]About to delete MultiversX entry: [bold]{entry.label}[/bold][/yellow]"
-    )
+    console.print(f"[yellow]About to delete MultiversX entry: [bold]{entry.label}[/bold][/yellow]")
     if not Confirm.ask("Are you sure?"):
+        console.print("[dim]Cancelled.[/dim]")
         raise typer.Exit(0)
 
     mvx.delete_mvx_entry(label_or_id)

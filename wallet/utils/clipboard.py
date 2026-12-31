@@ -13,7 +13,7 @@ Design decisions:
 
 import logging
 import threading
-from typing import Callable
+from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -39,24 +39,26 @@ def copy_to_clipboard(
     """
     try:
         import pyperclip
+
         pyperclip.copy(value)
         log.info(
             "Copied '%s' to clipboard. Auto-clear in %ds.",
             key_name or "key",
             timeout,
         )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         log.warning("Clipboard unavailable: %s", e)
         return False
 
     def _clear() -> None:
         try:
             import pyperclip
+
             pyperclip.copy("")
             log.info("Clipboard cleared (auto, %ds timeout).", timeout)
             if on_clear:
                 on_clear()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             log.warning("Clipboard clear failed: %s", e)
 
     timer = threading.Timer(timeout, _clear)
@@ -69,8 +71,9 @@ def clear_clipboard() -> bool:
     """Immediately clear the clipboard. Returns True on success."""
     try:
         import pyperclip
+
         pyperclip.copy("")
         return True
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         log.warning("Clipboard clear failed: %s", e)
         return False

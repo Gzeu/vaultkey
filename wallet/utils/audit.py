@@ -25,14 +25,38 @@ import json
 import logging
 import os
 import threading
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import UTC, datetime
+from typing import Any
 
 from wallet.models.config import WalletConfig
 
-_cfg = WalletConfig()
-_AUDIT_PATH: Path = _cfg.audit_log_path
-MAX_LOG_SIZE_BYTES: int = 5 * 1024 * 1024   # 5 MB per file
+
+class _LazyConfigProxy:
+    """Resolve WalletConfig() at call time; _cfg remains monkeypatchable."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(WalletConfig(), name)
+
+
+_cfg = _LazyConfigProxy()
+
+
+class _AuditPathProxy:
+    """Resolve audit_log_path dynamically while remaining monkeypatchable."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(_cfg.audit_log_path, name)
+
+    def __fspath__(self) -> str:
+        return str(_cfg.audit_log_path)
+
+    def __str__(self) -> str:
+        return str(_cfg.audit_log_path)
+
+
+_AUDIT_PATH = _AuditPathProxy()
+
+MAX_LOG_SIZE_BYTES: int = 5 * 1024 * 1024  # 5 MB per file
 MAX_ROTATIONS: int = 2
 
 _lock = threading.Lock()
@@ -64,7 +88,7 @@ def _rotate_if_needed() -> None:
 def _get_username() -> str:
     try:
         return getpass.getuser()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return "unknown"
 
 
@@ -85,7 +109,7 @@ def audit_log(
         extra:    Optional extra context string (never put secrets here).
     """
     record = {
-        "ts": datetime.now(timezone.utc).isoformat(),
+        "ts": datetime.now(UTC).isoformat(),
         "event": event,
         "status": status,
         "pid": os.getpid(),
@@ -149,3 +173,7 @@ def read_audit_log(
         events = events[-last_n:]
 
     return events
+
+
+# Backwards-compatible alias used by wallet/core/rotate.py
+log_event = audit_log

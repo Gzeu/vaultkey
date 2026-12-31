@@ -22,15 +22,14 @@ FIX #6 (MINOR) v1.1 — HKDF explicit salt:
 import ctypes
 import hashlib
 import secrets
-from typing import Generator
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-NONCE_SIZE = 12    # bytes — GCM standard
-KEY_SIZE = 32      # bytes — AES-256
-TAG_SIZE = 16      # bytes — GCM authentication tag (implicit in AESGCM)
+NONCE_SIZE = 12  # bytes — GCM standard
+KEY_SIZE = 32  # bytes — AES-256
+TAG_SIZE = 16  # bytes — GCM authentication tag (implicit in AESGCM)
 
 # FIX #6: Explicit HKDF domain-separation salt (RFC 5869 §3.1).
 # Public constant — not secret, not stored. Derived from the app name via SHA-256
@@ -50,14 +49,12 @@ class SecureMemory:
     def __enter__(self) -> bytearray:
         return self._buf
 
-    def __exit__(self, *_) -> None:
+    def __exit__(self, *_args: object) -> None:
         self._zero()
 
     def _zero(self) -> None:
         if self._buf:
-            addr = ctypes.addressof(
-                (ctypes.c_char * len(self._buf)).from_buffer(self._buf)
-            )
+            addr = ctypes.addressof((ctypes.c_char * len(self._buf)).from_buffer(self._buf))
             ctypes.memset(addr, 0, len(self._buf))
             self._buf[:] = bytearray(len(self._buf))
 
@@ -118,7 +115,7 @@ def derive_entry_subkey(master_key: bytes, entry_id: str) -> bytes:
     hkdf = HKDF(
         algorithm=SHA256(),
         length=KEY_SIZE,
-        salt=DOMAIN_SALT,           # FIX #6: was None (zero-salt default)
+        salt=DOMAIN_SALT,  # FIX #6: was None (zero-salt default)
         info=f"vaultkey:entry:{entry_id}".encode(),
     )
     return hkdf.derive(master_key)
@@ -141,9 +138,7 @@ def encrypt_entry_value(
         return encrypt_aes_gcm(bytes(sk), api_key_value.encode())
 
 
-def decrypt_entry_value(
-    master_key: bytes, entry_id: str, nonce: bytes, ciphertext: bytes
-) -> str:
+def decrypt_entry_value(master_key: bytes, entry_id: str, nonce: bytes, ciphertext: bytes) -> str:
     """Decrypt a single API key value using its unique per-entry subkey."""
     subkey = derive_entry_subkey(master_key, entry_id)
     with SecureMemory(subkey) as sk:

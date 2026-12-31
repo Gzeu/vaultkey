@@ -17,10 +17,11 @@ callers decide how to surface the alerts (notify, log, TUI banner, etc.).
 
 from __future__ import annotations
 
+import contextlib
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
-from typing import Callable, Optional
+from datetime import UTC, datetime, timedelta
 
 from wallet.models.wallet import APIKeyEntry, WalletPayload
 from wallet.utils.audit import audit_log
@@ -28,7 +29,7 @@ from wallet.utils.audit import audit_log
 
 @dataclass
 class ExpiryReport:
-    checked_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    checked_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     expired: list[APIKeyEntry] = field(default_factory=list)
     warning: list[APIKeyEntry] = field(default_factory=list)
     ok: list[APIKeyEntry] = field(default_factory=list)
@@ -57,7 +58,7 @@ def check_expiry(
     Returns an ExpiryReport with all entries categorised.
     """
     report = ExpiryReport()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     threshold = now + timedelta(days=warn_days)
 
     for entry in payload.keys.values():  # fix: was payload.entries
@@ -104,8 +105,8 @@ class ExpiryChecker:
         payload: WalletPayload,
         warn_days: int = 30,
         interval_secs: int = 3600,
-        on_expired: Optional[Callable[[APIKeyEntry], None]] = None,
-        on_warning: Optional[Callable[[APIKeyEntry], None]] = None,
+        on_expired: Callable[[APIKeyEntry], None] | None = None,
+        on_warning: Callable[[APIKeyEntry], None] | None = None,
     ) -> None:
         self._payload = payload
         self._warn_days = warn_days
@@ -113,11 +114,11 @@ class ExpiryChecker:
         self._on_expired = on_expired or (lambda e: None)
         self._on_warning = on_warning or (lambda e: None)
         self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
-        self._last_report: Optional[ExpiryReport] = None
+        self._thread: threading.Thread | None = None
+        self._last_report: ExpiryReport | None = None
 
     @property
-    def last_report(self) -> Optional[ExpiryReport]:
+    def last_report(self) -> ExpiryReport | None:
         return self._last_report
 
     def check_now(self) -> ExpiryReport:
@@ -150,10 +151,8 @@ class ExpiryChecker:
 
     def _run(self) -> None:
         while not self._stop_event.is_set():
-            try:
+            with contextlib.suppress(Exception):
                 self.check_now()
-            except Exception:  # noqa: BLE001
-                pass
             self._stop_event.wait(timeout=self._interval)
 
 
@@ -173,13 +172,13 @@ def watch_expiry(
     try:
         while True:
             report = checker.check_now()
-            print(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {report.summary()}")
+            print(f"[{datetime.now(UTC).strftime('%H:%M:%S')}] {report.summary()}")
             if report.expired:
                 for e in report.expired:
                     print(f"  \ud83d\udd34 EXPIRED: {e.name} (expired {e.expires_at})")
             if report.warning:
                 for e in report.warning:
-                    days = (e.expires_at - datetime.now(timezone.utc)).days  # type: ignore
+                    days = (e.expires_at - datetime.now(UTC)).days  # type: ignore
                     print(f"  \u26a0\ufe0f  WARNING: {e.name} expires in {days}d")
             time.sleep(interval_secs)
     except KeyboardInterrupt:

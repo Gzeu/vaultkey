@@ -61,6 +61,7 @@ class ExternalImportResult:
 # Bitwarden JSON
 # ------------------------------------------------------------------ #
 
+
 def _parse_bitwarden_json(text: str) -> ExternalImportResult:
     """
     Parse a Bitwarden unencrypted JSON export.
@@ -90,9 +91,7 @@ def _parse_bitwarden_json(text: str) -> ExternalImportResult:
         raise ValueError(f"Invalid Bitwarden JSON: {e}") from e
 
     if not isinstance(data, dict) or "items" not in data:
-        raise ValueError(
-            "Not a Bitwarden export: missing top-level 'items' key."
-        )
+        raise ValueError("Not a Bitwarden export: missing top-level 'items' key.")
 
     # Build folder id → name lookup
     folders: dict[str, str] = {}
@@ -138,29 +137,35 @@ def _parse_bitwarden_json(text: str) -> ExternalImportResult:
 
         else:
             # Cards (3) and Identities (4) — skip with warning
-            result.warnings.append(ImportWarning(
-                item_title=title,
-                reason=f"Skipped: type {item_type} (Card/Identity) not supported.",
-            ))
+            result.warnings.append(
+                ImportWarning(
+                    item_title=title,
+                    reason=f"Skipped: type {item_type} (Card/Identity) not supported.",
+                )
+            )
             continue
 
         if not secret_value:
-            result.warnings.append(ImportWarning(
-                item_title=title,
-                reason="Skipped: no usable secret value (empty password/note).",
-            ))
+            result.warnings.append(
+                ImportWarning(
+                    item_title=title,
+                    reason="Skipped: no usable secret value (empty password/note).",
+                )
+            )
             continue
 
         tags = folder_name.lower().replace(" ", "-") if folder_name else ""
         description = " | ".join(description_parts) if description_parts else ""
 
-        result.entries.append(RawEntry(
-            name=title,
-            value=secret_value,
-            service=title.lower().replace(" ", "-"),
-            tags=tags,
-            description=description,
-        ))
+        result.entries.append(
+            RawEntry(
+                name=title,
+                value=secret_value,
+                service=title.lower().replace(" ", "-"),
+                tags=tags,
+                description=description,
+            )
+        )
 
     return result
 
@@ -168,6 +173,7 @@ def _parse_bitwarden_json(text: str) -> ExternalImportResult:
 # ------------------------------------------------------------------ #
 # 1Password CSV
 # ------------------------------------------------------------------ #
+
 
 def _parse_1password_csv(text: str) -> ExternalImportResult:
     """
@@ -181,7 +187,7 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
         raise ValueError("1Password CSV is empty.")
 
     # Normalise column names to lowercase
-    norm_fields = {f.strip().lower() for f in reader.fieldnames}
+    norm_fields = {(f or "").strip().lower() for f in reader.fieldnames}
     required = {"title", "password"}
     if not required.issubset(norm_fields):
         raise ValueError(
@@ -192,7 +198,7 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
     result = ExternalImportResult()
 
     for row in reader:
-        norm_row = {k.strip().lower(): v for k, v in row.items()}
+        norm_row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
         title = norm_row.get("title", "").strip() or "Untitled"
         password = norm_row.get("password", "").strip()
         username = norm_row.get("username", "").strip()
@@ -207,10 +213,12 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
             secret_value = password
 
         if not secret_value:
-            result.warnings.append(ImportWarning(
-                item_title=title,
-                reason="Skipped: no usable secret value.",
-            ))
+            result.warnings.append(
+                ImportWarning(
+                    item_title=title,
+                    reason="Skipped: no usable secret value.",
+                )
+            )
             continue
 
         description_parts = []
@@ -221,12 +229,14 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
         if notes:
             description_parts.append(notes)
 
-        result.entries.append(RawEntry(
-            name=title,
-            value=secret_value,
-            service=title.lower().replace(" ", "-"),
-            description=" | ".join(description_parts),
-        ))
+        result.entries.append(
+            RawEntry(
+                name=title,
+                value=secret_value,
+                service=title.lower().replace(" ", "-"),
+                description=" | ".join(description_parts),
+            )
+        )
 
     return result
 
@@ -234,6 +244,7 @@ def _parse_1password_csv(text: str) -> ExternalImportResult:
 # ------------------------------------------------------------------ #
 # KeePass CSV
 # ------------------------------------------------------------------ #
+
 
 def _parse_keepass_csv(text: str) -> ExternalImportResult:
     """
@@ -245,16 +256,14 @@ def _parse_keepass_csv(text: str) -> ExternalImportResult:
     if not reader.fieldnames:
         raise ValueError("KeePass CSV is empty.")
 
-    norm_fields = {f.strip().lower() for f in reader.fieldnames}
+    norm_fields = {(f or "").strip().lower() for f in reader.fieldnames}
     if "title" not in norm_fields or "password" not in norm_fields:
-        raise ValueError(
-            "KeePass CSV must have 'Title' and 'Password' columns."
-        )
+        raise ValueError("KeePass CSV must have 'Title' and 'Password' columns.")
 
     result = ExternalImportResult()
 
     for row in reader:
-        norm_row = {k.strip().lower(): v for k, v in row.items()}
+        norm_row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
         title = norm_row.get("title", "").strip() or "Untitled"
         password = norm_row.get("password", "").strip()
         username = norm_row.get("username", "").strip()
@@ -263,10 +272,12 @@ def _parse_keepass_csv(text: str) -> ExternalImportResult:
         group = norm_row.get("group", "").strip()
 
         if not password:
-            result.warnings.append(ImportWarning(
-                item_title=title,
-                reason="Skipped: empty password.",
-            ))
+            result.warnings.append(
+                ImportWarning(
+                    item_title=title,
+                    reason="Skipped: empty password.",
+                )
+            )
             continue
 
         description_parts = []
@@ -279,13 +290,15 @@ def _parse_keepass_csv(text: str) -> ExternalImportResult:
 
         tags = group.lower().replace("/", ",").replace(" ", "-") if group else ""
 
-        result.entries.append(RawEntry(
-            name=title,
-            value=password,
-            service=title.lower().replace(" ", "-"),
-            tags=tags,
-            description=" | ".join(description_parts),
-        ))
+        result.entries.append(
+            RawEntry(
+                name=title,
+                value=password,
+                service=title.lower().replace(" ", "-"),
+                tags=tags,
+                description=" | ".join(description_parts),
+            )
+        )
 
     return result
 
@@ -293,6 +306,7 @@ def _parse_keepass_csv(text: str) -> ExternalImportResult:
 # ------------------------------------------------------------------ #
 # Auto-detect and public API
 # ------------------------------------------------------------------ #
+
 
 def _detect_format(path: Path, text: str) -> SourceFormat:
     """Heuristically detect the export format."""
@@ -304,8 +318,7 @@ def _detect_format(path: Path, text: str) -> SourceFormat:
         first_line = text.splitlines()[0].lower() if text else ""
         if "type" in first_line and "username" in first_line and "title" in first_line:
             # 1Password CSV always has a 'type' column
-            if "type" in first_line:
-                return "1password"
+            return "1password"
         if "username" in first_line or "group" in first_line:
             return "keepass"
         return "1password"  # fallback for generic CSV

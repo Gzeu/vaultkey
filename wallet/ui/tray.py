@@ -32,14 +32,16 @@ from __future__ import annotations
 
 import logging
 import threading
-from typing import Callable, Optional
+from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
 # Attempt to import pystray — graceful fallback if missing
 try:
     import pystray
-    from pystray import MenuItem as Item, Menu
+    from pystray import Menu
+    from pystray import MenuItem as Item
+
     _PYSTRAY_AVAILABLE = True
 except ImportError:
     _PYSTRAY_AVAILABLE = False
@@ -48,6 +50,7 @@ except ImportError:
 # Attempt to import Pillow for icon generation
 try:
     from PIL import Image, ImageDraw
+
     _PIL_AVAILABLE = True
 except ImportError:
     _PIL_AVAILABLE = False
@@ -74,11 +77,11 @@ class TrayManager:
 
     def __init__(
         self,
-        on_show: Optional[Callable[[], None]] = None,
-        on_hide: Optional[Callable[[], None]] = None,
-        on_lock: Optional[Callable[[], None]] = None,
-        on_settings: Optional[Callable[[], None]] = None,
-        on_quit: Optional[Callable[[], None]] = None,
+        on_show: Callable[[], None] | None = None,
+        on_hide: Callable[[], None] | None = None,
+        on_lock: Callable[[], None] | None = None,
+        on_settings: Callable[[], None] | None = None,
+        on_quit: Callable[[], None] | None = None,
         tooltip: str = "VaultKey — Secure API Key Manager",
         app_name: str = "VaultKey",
     ) -> None:
@@ -89,8 +92,8 @@ class TrayManager:
         self._on_quit = on_quit or (lambda: None)
         self._tooltip = tooltip
         self._app_name = app_name
-        self._icon: Optional[object] = None  # pystray.Icon
-        self._thread: Optional[threading.Thread] = None
+        self._icon: object | None = None  # pystray.Icon
+        self._thread: threading.Thread | None = None
         self._available = _PYSTRAY_AVAILABLE and _PIL_AVAILABLE
         self._window_visible: bool = True
 
@@ -134,7 +137,7 @@ class TrayManager:
             log.info("System tray icon started.")
             return True
 
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.warning("Failed to start system tray: %s", exc)
             self._available = False
             return False
@@ -145,7 +148,7 @@ class TrayManager:
             try:
                 self._icon.stop()
                 log.info("System tray icon stopped.")
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 log.debug("Tray stop error (ignored): %s", exc)
             self._icon = None
 
@@ -162,7 +165,7 @@ class TrayManager:
             return
         try:
             self._icon.notify(message=message, title=title)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.debug("Tray notification failed: %s", exc)
 
     def update_locked_state(self, locked: bool) -> None:
@@ -177,7 +180,7 @@ class TrayManager:
         self._icon.menu = self._build_menu(locked=locked)
         try:
             self._icon.update_menu()
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.debug("Tray menu update failed: %s", exc)
 
     # ────────────────────────────────────────────
@@ -188,10 +191,10 @@ class TrayManager:
         """Entry point for the tray daemon thread."""
         try:
             self._icon.run()  # type: ignore[union-attr]
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.warning("Tray thread exited with error: %s", exc)
 
-    def _build_menu(self, locked: bool = False) -> "Menu":
+    def _build_menu(self, locked: bool = False) -> Menu:
         """Build the context menu for the tray icon."""
         items: list = []
 
@@ -214,7 +217,7 @@ class TrayManager:
 
         return Menu(*items)
 
-    def _handle_toggle_window(self, icon: object, item: object) -> None:  # noqa: ARG002
+    def _handle_toggle_window(self, icon: object, item: object) -> None:
         if self._window_visible:
             self._window_visible = False
             self._on_hide()
@@ -224,22 +227,22 @@ class TrayManager:
         # Rebuild menu to update label
         self._icon.menu = self._build_menu()  # type: ignore[union-attr]
 
-    def _handle_show(self, icon: object, item: object) -> None:  # noqa: ARG002
+    def _handle_show(self, icon: object, item: object) -> None:
         self._window_visible = True
         self._on_show()
 
-    def _handle_lock(self, icon: object, item: object) -> None:  # noqa: ARG002
+    def _handle_lock(self, icon: object, item: object) -> None:
         self._on_lock()
         self.update_locked_state(locked=True)
 
-    def _handle_settings(self, icon: object, item: object) -> None:  # noqa: ARG002
+    def _handle_settings(self, icon: object, item: object) -> None:
         self._on_settings()
 
-    def _handle_quit(self, icon: object, item: object) -> None:  # noqa: ARG002
+    def _handle_quit(self, icon: object, item: object) -> None:
         self._on_quit()
         self.stop()
 
-    def _create_icon_image(self) -> "Image.Image":
+    def _create_icon_image(self) -> Image.Image:
         """
         Generate a simple programmatic tray icon.
 

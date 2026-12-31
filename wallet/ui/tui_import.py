@@ -17,9 +17,9 @@ Flow:
 
 from __future__ import annotations
 
-import json
+import logging
 from pathlib import Path
-from typing import Optional
+from typing import ClassVar
 
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -30,8 +30,9 @@ from textual.widgets import Button, DataTable, Input, Label, Static
 from wallet.core.crypto import encrypt_entry_value
 from wallet.core.storage import WalletStorage
 from wallet.models.wallet import APIKeyEntry, WalletPayload
-from wallet.utils.bulk_import import parse_csv, parse_json, ImportRow, ImportResult
+from wallet.utils.bulk_import import ImportRow, parse_csv, parse_json
 
+_log = logging.getLogger(__name__)
 
 CSS = """
 ImportScreen {
@@ -77,7 +78,7 @@ class ImportScreen(ModalScreen[int]):
     Returns 0 if cancelled or no rows were imported.
     """
 
-    BINDINGS = [
+    BINDINGS: ClassVar[list[Binding]] = [
         Binding("escape", "cancel", "Cancel"),
     ]
     CSS_DEFAULT_CSS = CSS
@@ -97,31 +98,30 @@ class ImportScreen(ModalScreen[int]):
         self._valid_count = 0
 
     def compose(self) -> ComposeResult:
-        with Container(classes="import-box"):
-            with Vertical():
-                yield Label("📥 Bulk Import", classes="import-title")
-                yield Static(
-                    "Enter path to .csv or .json file:",
-                    classes="import-help",
+        with Container(classes="import-box"), Vertical():
+            yield Label("📥 Bulk Import", classes="import-title")
+            yield Static(
+                "Enter path to .csv or .json file:",
+                classes="import-help",
+            )
+            with Horizontal():
+                yield Input(
+                    placeholder="/path/to/keys.csv  or  /path/to/keys.json",
+                    id="import-path",
                 )
-                with Horizontal():
-                    yield Input(
-                        placeholder="/path/to/keys.csv  or  /path/to/keys.json",
-                        id="import-path",
-                    )
-                    yield Button("Preview", variant="primary", id="btn-preview")
-                yield Label("", id="parse-error", classes="row-err")
-                with ScrollableContainer():
-                    yield DataTable(id="import-table", cursor_type="row")
-                yield Static("", id="import-stats", classes="import-stats")
-                with Horizontal(classes="import-actions"):
-                    yield Button("Cancel", variant="default", id="btn-cancel")
-                    yield Button(
-                        "Import 0 valid rows",
-                        variant="success",
-                        id="btn-import",
-                        disabled=True,
-                    )
+                yield Button("Preview", variant="primary", id="btn-preview")
+            yield Label("", id="parse-error", classes="row-err")
+            with ScrollableContainer():
+                yield DataTable(id="import-table", cursor_type="row")
+            yield Static("", id="import-stats", classes="import-stats")
+            with Horizontal(classes="import-actions"):
+                yield Button("Cancel", variant="default", id="btn-cancel")
+                yield Button(
+                    "Import 0 valid rows",
+                    variant="success",
+                    id="btn-import",
+                    disabled=True,
+                )
 
     def on_mount(self) -> None:
         table = self.query_one("#import-table", DataTable)
@@ -152,11 +152,8 @@ class ImportScreen(ModalScreen[int]):
             return
 
         try:
-            if path.suffix.lower() == ".json":
-                rows = parse_json(path)
-            else:
-                rows = parse_csv(path)
-        except Exception as exc:  # noqa: BLE001
+            rows = parse_json(path) if path.suffix.lower() == ".json" else parse_csv(path)
+        except Exception as exc:
             err_label.update(f"❌ Parse error: {exc}")
             return
 
@@ -199,9 +196,7 @@ class ImportScreen(ModalScreen[int]):
             if not row.valid:
                 continue
             try:
-                nonce, cipher = encrypt_entry_value(
-                    self._master_key, row.entry_id, row.value
-                )
+                nonce, cipher = encrypt_entry_value(self._master_key, row.entry_id, row.value)
                 entry = APIKeyEntry(
                     id=row.entry_id,
                     name=row.name,
@@ -214,8 +209,8 @@ class ImportScreen(ModalScreen[int]):
                 )
                 self._payload.add_entry(entry)
                 imported += 1
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:
+                _log.debug("Skipped invalid imported entry: %s", exc)
 
         if imported > 0:
             self._storage.save(self._payload.to_dict(), self._master_key)

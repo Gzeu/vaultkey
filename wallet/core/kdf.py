@@ -17,14 +17,14 @@ import secrets
 from dataclasses import dataclass
 
 from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError, VerifyMismatchError
 from argon2.low_level import Type, hash_secret_raw
-from argon2.exceptions import VerifyMismatchError, VerificationError
 
-SALT_SIZE = 32        # bytes
-KEY_SIZE = 32         # bytes — AES-256
+SALT_SIZE = 32  # bytes
+KEY_SIZE = 32  # bytes — AES-256
 
 ARGON2_TIME_COST = 3
-ARGON2_MEMORY_COST = 65536   # 64 MB
+ARGON2_MEMORY_COST = 65536  # 64 MB
 ARGON2_PARALLELISM = 4
 ARGON2_HASH_LEN = 32
 
@@ -41,6 +41,7 @@ _ph = PasswordHasher(
 @dataclass(frozen=True)
 class KDFParams:
     """Serializable Argon2id parameters stored in wallet.enc header."""
+
     salt_hex: str
     time_cost: int = ARGON2_TIME_COST
     memory_cost: int = ARGON2_MEMORY_COST

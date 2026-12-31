@@ -39,18 +39,36 @@ if TYPE_CHECKING:
 @dataclass
 class SearchResult:
     """A single search result with relevance score."""
-    entry: "APIKeyEntry"
+
+    entry: APIKeyEntry
     score: int = 0
     matched_fields: list[str] = field(default_factory=list)
+
+    @property
+    def name(self) -> str:
+        return str(self.entry.name)
+
+    @property
+    def service(self) -> str:
+        return str(self.entry.service)
+
+    @property
+    def tags(self) -> list[str]:
+        return list(self.entry.tags)
+
+    @property
+    def description(self) -> str | None:
+        return self.entry.description
 
 
 # ------------------------------------------------------------------ #
 # Token types
 # ------------------------------------------------------------------ #
 
+
 @dataclass
 class _Token:
-    field: str | None    # 'name', 'service', 'tag', 'desc', or None (all)
+    field: str | None  # 'name', 'service', 'tag', 'desc', or None (all)
     pattern: str
     is_regex: bool
     negate: bool
@@ -82,7 +100,7 @@ def _parse_query(query: str) -> tuple[list[_Token], str]:  # (tokens, mode)
                 current += query[i:]
                 i = len(query)
             else:
-                current += query[i:end + 1]
+                current += query[i : end + 1]
                 i = end + 1
         elif query[i] == " ":
             if current.strip():
@@ -123,7 +141,7 @@ def _make_token(part: str, negate: bool) -> _Token:
     for prefix in ("name:", "service:", "tag:", "desc:"):
         if part.lower().startswith(prefix):
             field_name = prefix.rstrip(":")
-            pattern = part[len(prefix):]
+            pattern = part[len(prefix) :]
             break
 
     # Regex: /pattern/
@@ -138,6 +156,7 @@ def _make_token(part: str, negate: bool) -> _Token:
 # ------------------------------------------------------------------ #
 # Matching engine
 # ------------------------------------------------------------------ #
+
 
 def _compile(pattern: str, is_regex: bool) -> re.Pattern | None:
     if not is_regex:
@@ -157,7 +176,7 @@ def _match_text(text: str, token: _Token) -> bool:
     return token.pattern.lower() in text.lower()
 
 
-def _score_entry(entry: "APIKeyEntry", tokens: list[_Token]) -> tuple[bool, int, list[str]]:
+def _score_entry(entry: APIKeyEntry, tokens: list[_Token]) -> tuple[bool, int, list[str]]:
     """
     Evaluate all tokens against an entry.
 
@@ -182,11 +201,10 @@ def _score_entry(entry: "APIKeyEntry", tokens: list[_Token]) -> tuple[bool, int,
                 elif pat_lower in name_lower:
                     score += 5
 
-        if token.field is None or token.field == "service":
-            if _match_text(entry.service, token):
-                hit = True
-                hit_fields.append("service")
-                score += 3
+        if (token.field is None or token.field == "service") and _match_text(entry.service, token):
+            hit = True
+            hit_fields.append("service")
+            score += 3
 
         if token.field is None or token.field == "tag":
             for tag in entry.tags:
@@ -196,11 +214,14 @@ def _score_entry(entry: "APIKeyEntry", tokens: list[_Token]) -> tuple[bool, int,
                     score += 4
                     break
 
-        if token.field is None or token.field == "desc":
-            if entry.description and _match_text(entry.description, token):
-                hit = True
-                hit_fields.append("description")
-                score += 1
+        if (
+            (token.field is None or token.field == "desc")
+            and entry.description
+            and _match_text(entry.description, token)
+        ):
+            hit = True
+            hit_fields.append("description")
+            score += 1
 
         # Handle NOT
         if token.negate:
@@ -215,7 +236,7 @@ def _score_entry(entry: "APIKeyEntry", tokens: list[_Token]) -> tuple[bool, int,
     return True, score, matched_fields
 
 
-def _score_entry_or(entry: "APIKeyEntry", tokens: list[_Token]) -> tuple[bool, int, list[str]]:
+def _score_entry_or(entry: APIKeyEntry, tokens: list[_Token]) -> tuple[bool, int, list[str]]:
     """OR mode: entry matches if ANY non-negated token matches."""
     total_score = 0
     all_fields: list[str] = []
@@ -247,8 +268,9 @@ def _score_entry_or(entry: "APIKeyEntry", tokens: list[_Token]) -> tuple[bool, i
 # Public API
 # ------------------------------------------------------------------ #
 
+
 def advanced_search(
-    payload: "WalletPayload",
+    payload: WalletPayload,
     query: str,
     *,
     include_revoked: bool = False,
@@ -265,11 +287,15 @@ def advanced_search(
 
     Returns:
         List of SearchResult sorted by relevance (score desc, then name asc).
-        Empty list if no matches or query is blank.
+        A blank query returns all entries with score 0 (subject to pre-filters).
     """
     query = query.strip()
     if not query:
-        return []
+        return [
+            SearchResult(entry=entry, score=0, matched_fields=[])
+            for entry in payload.keys.values()
+            if (include_revoked or entry.is_active) and (include_expired or not entry.is_expired)
+        ]
 
     tokens, mode = _parse_query(query)
     if not tokens:

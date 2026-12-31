@@ -47,15 +47,15 @@ import os
 import threading
 import time
 import warnings
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Optional
 
 from wallet.utils.audit import audit_log
 
-
 # ------------------------------------------------------------------ #
 # Configuration — read from environment with safe fallback
 # ------------------------------------------------------------------ #
+
 
 def _load_env_int(var: str, default: int, min_val: int, max_val: int) -> int:
     """
@@ -72,8 +72,7 @@ def _load_env_int(var: str, default: int, min_val: int, max_val: int) -> int:
         value = int(raw)
     except ValueError:
         warnings.warn(
-            f"[VaultKey] {var}={raw!r} is not a valid integer; "
-            f"using default ({default}).",
+            f"[VaultKey] {var}={raw!r} is not a valid integer; using default ({default}).",
             UserWarning,
             stacklevel=2,
         )
@@ -107,6 +106,7 @@ HARD_LOCKOUT_SECONDS: int = _load_env_int(
 # Exceptions
 # ------------------------------------------------------------------ #
 
+
 class WalletLockedException(Exception):
     """Raised when the wallet is locked and an operation requires it to be open."""
 
@@ -120,6 +120,7 @@ class TooManyAttemptsException(Exception):
 # ------------------------------------------------------------------ #
 # SessionManager
 # ------------------------------------------------------------------ #
+
 
 class SessionManager:
     """
@@ -135,18 +136,25 @@ class SessionManager:
 
     _instance: Optional["SessionManager"] = None
     _class_lock: threading.Lock = threading.Lock()
+    _derived_key: bytearray | None
+    _unlocked_at: datetime | None
+    _last_activity: datetime | None
+    _timeout_timer: threading.Timer | None
+    _failed_attempts: int
+    _last_failed_at: datetime | None
+    _op_lock: threading.Lock
 
     def __new__(cls) -> "SessionManager":
         with cls._class_lock:
             if cls._instance is None:
                 inst = super().__new__(cls)
-                inst._derived_key: Optional[bytearray] = None
-                inst._unlocked_at: Optional[datetime] = None
-                inst._last_activity: Optional[datetime] = None
-                inst._timeout_timer: Optional[threading.Timer] = None
-                inst._failed_attempts: int = 0
-                inst._last_failed_at: Optional[datetime] = None
-                inst._op_lock: threading.Lock = threading.Lock()
+                inst._derived_key = None
+                inst._unlocked_at = None
+                inst._last_activity = None
+                inst._timeout_timer = None
+                inst._failed_attempts = 0
+                inst._last_failed_at = None
+                inst._op_lock = threading.Lock()
                 cls._instance = inst
         return cls._instance
 
@@ -158,13 +166,12 @@ class SessionManager:
         """Store the derived key and start the inactivity timer."""
         with self._op_lock:
             self._derived_key = bytearray(derived_key)
-            self._unlocked_at = datetime.now(timezone.utc)
-            self._last_activity = datetime.now(timezone.utc)
+            self._unlocked_at = datetime.now(UTC)
+            self._last_activity = datetime.now(UTC)
             self._failed_attempts = 0
             self._last_failed_at = None
             self._reset_timer()
-        audit_log("UNLOCK", status="OK",
-                  extra=f"timeout={SESSION_TIMEOUT_MINUTES}m")
+        audit_log("UNLOCK", status="OK", extra=f"timeout={SESSION_TIMEOUT_MINUTES}m")
 
     def lock(self, reason: str = "manual") -> None:
         """Zero the key in memory and cancel the timer."""
@@ -204,14 +211,12 @@ class SessionManager:
 
         with self._op_lock:
             self._failed_attempts += 1
-            self._last_failed_at = datetime.now(timezone.utc)
+            self._last_failed_at = datetime.now(UTC)
             attempt_num = self._failed_attempts
             if self._failed_attempts >= MAX_FAILED_ATTEMPTS:
                 hard_lockout = True
             else:
-                delay_seconds = min(
-                    float(LOCKOUT_BASE_DELAY ** (self._failed_attempts - 1)), 60.0
-                )
+                delay_seconds = min(float(LOCKOUT_BASE_DELAY ** (self._failed_attempts - 1)), 60.0)
 
         audit_log(
             "UNLOCK_FAIL",
@@ -236,20 +241,14 @@ class SessionManager:
         """Session metadata. seconds_until_lock is useful for TUI/GUI countdowns."""
         seconds_until_lock: int | None = None
         if self._last_activity is not None and not self._is_timed_out():
-            elapsed = (
-                datetime.now(timezone.utc) - self._last_activity
-            ).total_seconds()
-            seconds_until_lock = max(
-                0, int(SESSION_TIMEOUT_MINUTES * 60 - elapsed)
-            )
+            last = self._as_utc(self._last_activity)
+            assert last is not None
+            elapsed = (datetime.now(UTC) - last).total_seconds()
+            seconds_until_lock = max(0, int(SESSION_TIMEOUT_MINUTES * 60 - elapsed))
         return {
             "unlocked": self.is_unlocked,
-            "unlocked_at": (
-                self._unlocked_at.isoformat() if self._unlocked_at else None
-            ),
-            "last_activity": (
-                self._last_activity.isoformat() if self._last_activity else None
-            ),
+            "unlocked_at": (self._unlocked_at.isoformat() if self._unlocked_at else None),
+            "last_activity": (self._last_activity.isoformat() if self._last_activity else None),
             "timeout_minutes": SESSION_TIMEOUT_MINUTES,
             "max_failed_attempts": MAX_FAILED_ATTEMPTS,
             "failed_attempts": self._failed_attempts,
@@ -264,9 +263,7 @@ class SessionManager:
         """Overwrite key buffer with zeros via ctypes.memset (bypasses GC)."""
         if self._derived_key:
             addr = ctypes.addressof(
-                (ctypes.c_char * len(self._derived_key)).from_buffer(
-                    self._derived_key
-                )
+                (ctypes.c_char * len(self._derived_key)).from_buffer(self._derived_key)
             )
             ctypes.memset(addr, 0, len(self._derived_key))
             self._derived_key = None
@@ -290,15 +287,22 @@ class SessionManager:
 
     def _touch(self) -> None:
         """Update last-activity timestamp and restart the idle timer."""
-        self._last_activity = datetime.now(timezone.utc)
+        self._last_activity = datetime.now(UTC)
         self._reset_timer()
+
+    @staticmethod
+    def _as_utc(value: datetime | None) -> datetime | None:
+        """Normalise legacy naive timestamps to UTC-aware datetimes."""
+        if value is None:
+            return None
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
     def _is_timed_out(self) -> bool:
         if self._last_activity is None:
             return True
-        return datetime.now(timezone.utc) - self._last_activity > timedelta(
-            minutes=SESSION_TIMEOUT_MINUTES
-        )
+        last = self._as_utc(self._last_activity)
+        assert last is not None
+        return datetime.now(UTC) - last > timedelta(minutes=SESSION_TIMEOUT_MINUTES)
 
     def _check_lockout(self) -> None:
         """
@@ -306,13 +310,10 @@ class SessionManager:
         Raises TooManyAttemptsException if within hard-lockout window.
         Resets counter and emits audit event when window expires.
         """
-        if (
-            self._failed_attempts >= MAX_FAILED_ATTEMPTS
-            and self._last_failed_at is not None
-        ):
-            elapsed = (
-                datetime.now(timezone.utc) - self._last_failed_at
-            ).total_seconds()
+        if self._failed_attempts >= MAX_FAILED_ATTEMPTS and self._last_failed_at is not None:
+            last_failed = self._as_utc(self._last_failed_at)
+            assert last_failed is not None
+            elapsed = (datetime.now(UTC) - last_failed).total_seconds()
             remaining = int(max(0.0, HARD_LOCKOUT_SECONDS - elapsed))
             if remaining > 0:
                 raise TooManyAttemptsException(wait_seconds=remaining)
@@ -320,10 +321,7 @@ class SessionManager:
             audit_log(
                 "LOCKOUT_RESET",
                 status="OK",
-                extra=(
-                    f"after={int(elapsed)}s,"
-                    f"attempts={self._failed_attempts}"
-                ),
+                extra=(f"after={int(elapsed)}s,attempts={self._failed_attempts}"),
             )
             self._failed_attempts = 0
             self._last_failed_at = None
