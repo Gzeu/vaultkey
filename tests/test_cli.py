@@ -15,6 +15,13 @@ from wallet.models.wallet import WalletPayload
 
 runner = CliRunner()
 
+@pytest.fixture(autouse=True)
+def isolated_config(tmp_path, monkeypatch):
+    """Point runtime config at tmp_path to verify lazy VAULTKEY_* resolution."""
+    monkeypatch.setenv("VAULTKEY_WALLET_PATH", str(tmp_path / "wallet.enc"))
+    monkeypatch.setenv("VAULTKEY_BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setenv("VAULTKEY_AUDIT_LOG_PATH", str(tmp_path / "audit.log"))
+
 
 @pytest.fixture(autouse=True)
 def reset_session():
